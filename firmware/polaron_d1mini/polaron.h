@@ -7,12 +7,41 @@
 #include <string>
 
 // Leseabfrage der Graupner-App (A0 = lesen, 80 = Statusdaten).
-// Dies ist der einzige Befehl, den die Firmware an den Lader schickt.
 static const uint8_t ABFRAGE[] = {0x0C, 0x00, 0x08, 0xA0, 0x80, 0x00,
                                   0x00, 0x01, 0x01, 0x01, 0x2A, 0x0D};
 static const char FRAGE[] = "AT+PASS?";
 static const char ANTWORT[] = "OK+Get:12345678";
 static const size_t NUTZDATEN = 286;
+
+// Stopp-Befehl der App (A3 EE). Er beendet einen Vorgang oder bestaetigt "fertig".
+// Ausser diesem und der Leseabfrage schickt die Firmware keinen Befehl.
+static const size_t STOPP_LAENGE = 10;
+inline void baueStopp(uint8_t *d, int ausgang, uint8_t speicher) {
+  const uint8_t k[] = {0x0C, 0x00, 0x06, 0xA3, 0xEE, (uint8_t)(ausgang - 1), speicher};
+  uint16_t summe = 0;
+  for (int i = 0; i < 7; i++) {
+    d[i] = k[i];
+    if (i) summe += k[i];
+  }
+  d[7] = summe >> 8;
+  d[8] = summe & 0xFF;
+  d[9] = 0x0D;
+}
+
+// Antwort auf den Stopp-Befehl: 1 = angenommen, -1 = abgelehnt, 0 = nichts gefunden
+inline int findeQuittung(const uint8_t *d, size_t n) {
+  for (size_t i = 0; i + 8 <= n; i++) {
+    if (d[i] != 0x0C || d[i + 1] != 0 || d[i + 3] != 0) continue;
+    size_t len = d[i + 2], p = i + 1 + len;        // p = Beginn der Pruefsumme
+    if (len < 4 || p + 3 > n || d[p + 2] != 0x0D) continue;
+    uint16_t summe = 0;
+    for (size_t k = i + 1; k < p; k++) summe += d[k];
+    if ((uint16_t)(d[p] << 8 | d[p + 1]) != summe) continue;
+    if (d[i + 4] == 0x06) return 1;
+    if (d[i + 4] == 0xEE) return -1;
+  }
+  return 0;
+}
 
 // Sucht einen gueltigen Statusblock, liefert dessen Nutzdaten oder nullptr
 inline const uint8_t *findeBlock(const uint8_t *d, size_t n) {
@@ -29,7 +58,7 @@ inline const uint8_t *findeBlock(const uint8_t *d, size_t n) {
 }
 
 struct Werte {
-  int status = 0, code = 0, minuten = 0, sekunden = 0, mV = 0, mA = 0, mAh = 0, zelle[7] = {0};
+  int status = 0, code = 0, minuten = 0, sekunden = 0, speicher = 0, mV = 0, mA = 0, mAh = 0, zelle[7] = {0};
 };
 
 inline int wort(const uint8_t *n, int i) { return (int16_t)(n[2 * i] << 8 | n[2 * i + 1]); }
@@ -41,12 +70,16 @@ inline Werte liesAusgang(const uint8_t *n, int nr) {
   w.code = wort(n, 4 + v);
   w.minuten = wort(n, 6 + v);
   w.sekunden = wort(n, 7 + v);
+  w.speicher = n[2 * 142 + (nr == 2 ? 1 : 0)];
   w.mV = wort(n, 12 + v);
   w.mA = wort(n, 13 + v);
   w.mAh = wort(n, 14 + v);
   for (int i = 0; i < 7; i++) w.zelle[i] = wort(n, 19 + v + i);
   return w;
 }
+
+// Balanciert der Lader nach dem Ladeende noch? (oberes Byte: 30 = laeuft)
+inline bool balanciert(const Werte &w) { return w.status == 5 && (w.code >> 8 & 0xFF) == 0x30; }
 
 inline std::string statusText(int s) {
   switch (s) {
@@ -115,8 +148,15 @@ class Ausgang {
     if (!bestaetigt) return false;
     int davor = stand_;
     stand_ = w.status;
-    if (w.status == 5 && davor == 0 && aktiv_ < 0) {   // zwischen zwei Abfragen gelaufen
-      m = {"fertig", name() + "Vorgang fertig", werteText(w), nr_};
+    // Der Lader behaelt Dauer und mAh des letzten Vorgangs. Haben sie sich geaendert,
+    // ist zwischen zwei Abfragen ein kompletter Vorgang gelaufen.
+    long spur = (w.minuten * 60L + w.sekunden) * 40000L + w.mAh;
+    bool neueWerte = w.mAh > 0 && spur != spur_;   // beim Start loescht er sie schrittweise
+    spur_ = spur;
+    if (aktiv_ < 0 && ((w.status == 5 && (davor == 0 || (davor == 5 && neueWerte))) ||
+                       (w.status == 0 && davor == 0 && neueWerte))) {
+      m = {"fertig", name() + (w.status == 5 ? "Vorgang fertig" : "Vorgang beendet"),
+           werteText(w), nr_};
       return true;
     }
     if (w.status != 0 && w.status != 5) {
@@ -144,6 +184,7 @@ class Ausgang {
  private:
   std::string name() const { return "Ausgang " + std::to_string(nr_) + ": "; }
   int nr_, aktiv_ = -1, vorher_ = -1, fehler_ = -1, stand_ = -1;
+  long spur_ = 0;
 };
 
 inline std::string json(const Meldung &m) {
