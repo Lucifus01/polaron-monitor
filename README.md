@@ -2,73 +2,116 @@
 
 Graupner Polaron EX mit einem D1 Mini überwachen: Push-Nachricht bei Ladeende und Fehlern über n8n und Pushover.
 
-Der D1 Mini (ESP8266) steckt an der Buchse, die sonst das Graupner-WLAN-Modul S8503 nutzt. Er fragt den Status beider Ausgänge ab und meldet Änderungen an einen n8n-Webhook. Der Lader wird **nur gelesen, nie gesteuert**.
+Der D1 Mini (ESP8266) steckt an der Buchse, die sonst das Graupner-WLAN-Modul S8503 nutzt. Er fragt beide Ausgänge regelmäßig ab, zeigt sie auf einer Statusseite im Heimnetz und meldet Änderungen an einen n8n-Webhook. App, Cloud und das originale WLAN-Modul werden nicht gebraucht.
 
-> **Sicherheit:** Die Nachricht ersetzt keine Aufsicht. Akkus nicht unbeaufsichtigt laden. Der D1 Mini bekommt seinen Strom vom Lader: Fällt der Lader ganz aus, kommt auch keine Nachricht mehr. Graupner sieht an dieser Buchse nur das eigene Modul vor, Nachbau auf eigenes Risiko.
+> **Sicherheit**
+> - Die Nachricht ersetzt keine Aufsicht. Akkus nicht unbeaufsichtigt laden.
+> - Der D1 Mini bekommt seinen Strom vom Lader. Fällt der Lader ganz aus, kommt keine Nachricht mehr.
+> - Der Stopp über Taster oder Statusseite dauert einige Sekunden und ist **kein Notausschalter**. Bei Rauch, Hitze oder einem aufgeblähten Akku den Lader sofort stromlos machen.
+> - Graupner sieht an dieser Buchse nur das eigene Modul vor. Nachbau auf eigenes Risiko.
+
+## Funktionen
+
+- Push-Nachricht bei Ladeende, Abbruch, Fehler (im Klartext) und Verbindungsverlust
+- erkennt auch kurze Vorgänge, die komplett zwischen zwei Abfragen liegen
+- Statusseite mit Spannung, Strom, mAh, Dauer, Zellspannungen und letztem Vorgang
+- Stopp und Pause über Statusseite oder Taster
+- einstellbarer Abfragetakt: 30, 60, 120 oder 300 Sekunden
+
+Der Lader wird nur gelesen. Einzige Ausnahme ist der Stopp-Befehl. **Starten oder verstellen kann die Firmware nichts.**
 
 ## Stand
 
-- Getestet mit einem Polaron EX, Firmware 2.100.
-- Verbindung, Auswertung und Statusseite laufen am Gerät. Die seltene Abfrage mit Pausenknopf ist neu und am Gerät noch nicht erprobt.
+Getestet mit einem Polaron EX, Firmware 2.100. Firmware-Version 8 läuft am Gerät, der Taster ist noch nicht erprobt.
 
 ## Anschluss
 
 ![Anschlussplan](docs/anschluss.svg)
 
-| Buchse am Polaron | D1 Mini |
+| Polaron, Modulbuchse | D1 Mini |
 |---|---|
 | `GND` | `G` |
 | `+5V` | `5V` (nicht `3V3`) |
 | `TX/RX` | über 220 Ω + 100 Ω in Reihe an `D4` |
 | `TX/RX` | über 470 Ω an `D7` |
 
-- Pinfolge laut Aufdruck auf dem S8503: `TX/RX`, `+5V`, `GND`. Vor dem Anschließen nachmessen: 5 V zwischen Plus und Masse, höchstens 3,3 V auf der Signalleitung.
-- Die Widerstände sind nötig, weil beide Seiten über dieselbe Leitung senden. Im Original sitzen dort zweimal 330 Ω.
-- **USB und Lader dürfen den D1 Mini nie gleichzeitig versorgen.** Zum Aufspielen erst den Stecker am Lader ziehen.
+| Freiwillig | D1 Mini |
+|---|---|
+| Taster | zwischen `D5` und `G` |
+| LED | `D6` → 470 Ω → LED → `G` |
+
+- Pinfolge laut Aufdruck auf dem S8503: `TX/RX`, `+5V`, `GND`. **Vor dem Anschließen nachmessen:** etwa 5 V zwischen Plus und Masse, höchstens 3,3 V auf der Signalleitung.
+- Die Widerstände sind nötig, weil beide Seiten über dieselbe Leitung senden. Im Original sitzen dort zweimal 330 Ω. Sind sie überbrückt oder zu klein, antwortet der Lader nicht.
+- **USB und Lader dürfen den D1 Mini nie gleichzeitig versorgen.**
 
 ## Firmware aufspielen
 
 1. [Arduino IDE](https://www.arduino.cc/en/software) installieren und als zusätzliche Boardverwalter-URL eintragen: `http://arduino.esp8266.com/stable/package_esp8266com_index.json`
 2. Boardpaket `esp8266` und Bibliothek `WiFiManager` (tzapu) installieren.
-3. `firmware/polaron_d1mini/polaron_d1mini.ino` öffnen, Board **LOLIN(WEMOS) D1 R2 & mini** wählen, hochladen.
-4. Mit dem WLAN `Polaron-Setup` verbinden (Passwort `polaron123`), eigenes WLAN (2,4 GHz) und die Adresse des n8n-Webhooks eintragen.
-5. Danach kommt eine Testnachricht mit der Adresse der Statusseite.
+3. Stecker am Lader ziehen und das Kabel an `D4` abziehen, dann erst USB anschließen.
+4. `firmware/polaron_d1mini/polaron_d1mini.ino` öffnen, Board **LOLIN(WEMOS) D1 R2 & mini** wählen, hochladen. Die Versionsnummer steht oben im Code und erscheint beim Kompilieren.
+5. Nur beim ersten Mal: mit dem WLAN `Polaron-Setup` verbinden (Passwort `polaron123`), eigenes WLAN (2,4 GHz) und die Adresse des n8n-Webhooks eintragen.
+6. Danach kommt eine Testnachricht mit Version und Adresse der Statusseite.
 
-WLAN-Zugangsdaten und Webhook-Adresse liegen nur auf dem D1 Mini, nicht im Code.
+WLAN-Zugangsdaten und Webhook-Adresse liegen nur auf dem D1 Mini, nicht im Code. Sie bleiben beim Aktualisieren normalerweise erhalten.
 
 ## n8n
 
-`n8n/polaron_n8n_workflow.json` importieren, im Pushover-Knoten Zugangsdaten und User Key eintragen, Workflow aktivieren. Der Webhook hört auf den Pfad `/webhook/polaron` und erwartet:
+`n8n/polaron_n8n_workflow.json` importieren, im Pushover-Knoten Zugangsdaten und User Key eintragen, Workflow aktivieren. Der Webhook hört auf `/webhook/polaron` und bekommt:
 
 ```json
 {"art": "fertig", "ausgang": 1, "titel": "Ausgang 1: Laden fertig", "text": "1289 mAh in 44:46 min, 12,68 V"}
 ```
 
-`art` ist `fertig`, `beendet`, `fehler`, `verbindung` oder `test`. Fehler und Verbindungsabbrüche gehen mit hoher Priorität an Pushover.
+| `art` | Bedeutung |
+|---|---|
+| `fertig` | Vorgang regulär beendet |
+| `beendet` | gestoppt, ohne dass der Lader „fertig“ gemeldet hat |
+| `fehler` | Fehler am Lader, hohe Priorität |
+| `verbindung` | Lader antwortet während eines Vorgangs nicht mehr, hohe Priorität |
+| `test` | Testnachricht |
 
 ## Bedienung
 
-Jede Abfrage sperrt für kurze Zeit den Touchscreen des Laders („WIFI Conn“). Deshalb fragt der D1 Mini beim Laden nur einmal pro Minute ab (einstellbar: 30 bis 300 Sekunden), im Leerlauf dreimal so selten.
+**Warum es einen Pausenknopf gibt:** Bei jeder Abfrage zeigt der Lader „WIFI Conn“ und sperrt für 3 bis 4 Sekunden den Touchscreen. Das lässt sich nicht abschalten.
 
-- **Ladevorgang starten oder stoppen:** auf der Statusseite „Pause“ drücken, kurz warten, dann am Lader bedienen. Nach 5 Minuten geht es von selbst weiter.
-- **Im Notfall** den Lader ausschalten oder den Stecker des D1 Mini ziehen.
+- **Am Lader einstellen:** vorher „Pause“ auf der Statusseite oder kurz den Taster drücken. Nach 5 Minuten geht es von selbst weiter.
+- **Stoppen:** Knopf auf der Statusseite oder Taster 3 Sekunden halten (stoppt beide Ausgänge).
+- **Nach dem Ladeende** bestätigt der D1 Mini das Ende am Lader, sonst bliebe das Display gesperrt. Die Fertig-Anzeige verschwindet dadurch, das Ergebnis steht in der Nachricht und auf der Statusseite unter „Zuletzt“.
+- **Fehler** werden nicht von selbst bestätigt, damit man sie am Lader noch sieht.
+
+| Takt | Display gesperrt | Nachricht spätestens nach etwa |
+|---|---|---|
+| 60 s | 3 bis 4 s pro Minute | 1 Minute |
+| 120 s | 3 bis 4 s alle 2 Minuten | 2 Minuten |
+| 300 s | 3 bis 4 s alle 5 Minuten | 5 Minuten |
+
+LED: Dauerlicht = Pause, schnelles Blinken = Stopp läuft.
+
+Nicht gemeldet werden Vorgänge mit 0 mAh und solche, nach denen vor der nächsten Abfrage schon der nächste gestartet wurde.
 
 ## Fehlersuche
 
 | Anzeichen | Mögliche Ursache |
 |---|---|
 | „Der Lader antwortet nicht“ | Widerstände falsch gesteckt, `D4` und `D7` vertauscht, Stecker sitzt nicht |
+| WIFI-Meldung bleibt stehen | Stecker des D1 Mini ziehen, sonst Lader aus- und einschalten |
 | Hochladen schlägt fehl | Kabel an `D4` abziehen |
-| Statusseite lädt, aber keine Nachricht | n8n-Workflow aktiv? Adresse auf der Statusseite prüfen, „Testnachricht senden“ |
+| Statusseite lädt, aber keine Nachricht | Workflow aktiv? Webhook-Adresse prüfen, „Testnachricht senden“ |
+| „Läuft seit“ springt auf 0, obwohl der Lader an war | D1 Mini ist neu gestartet, der Grund steht daneben |
+
+**Steckbrett:** Beide Enden eines Widerstands dürfen nicht in derselben Fünferreihe stecken, sonst ist er überbrückt.
+
+Die kleine LED auf dem D1 Mini hängt an `D4` und blitzt bei jedem Senden kurz auf.
 
 ## Alternative über USB
 
-Ohne Basteln geht es mit einem Rechner oder Raspberry Pi am USB-Anschluss des Laders. Dabei bleibt der Touchscreen frei. Benötigt `pip install pyserial`.
+Mit einem Rechner oder Raspberry Pi am USB-Anschluss des Laders geht es ohne Löten, und der Touchscreen bleibt frei. Benötigt `pip install pyserial`.
 
 - `usb/polaron_test.py` zeigt die Werte live an.
 - `usb/polaron_monitor.py` meldet an denselben n8n-Webhook. Adresse oben im Skript eintragen.
 
-Antwortet der Lader über USB nicht, Kabel ab- und wieder anstecken.
+Antwortet der Lader über USB nicht, Kabel ab- und wieder anstecken. Nicht gleichzeitig mit dem D1 Mini betreiben, sonst kommen Meldungen doppelt.
 
 ## Aufbau
 
@@ -76,7 +119,11 @@ Antwortet der Lader über USB nicht, Kabel ab- und wieder anstecken.
 firmware/polaron_d1mini/   Firmware für den D1 Mini
 n8n/                       Workflow zum Importieren
 usb/                       Python-Skripte für den USB-Weg
-docs/                      Anschlussplan und Protokoll
+werkzeuge/                 Skripte, mit denen das Protokoll ermittelt wurde
+docs/                      Anschlussplan, Protokoll, WLAN-Modul
 ```
 
-Das Protokoll ist in [docs/protokoll.md](docs/protokoll.md) beschrieben. Der USB-Teil beruht auf den Angaben im Quellcode von [GNU DataExplorer](https://www.nongnu.org/dataexplorer/).
+- [Protokoll, Status- und Fehlercodes](docs/protokoll.md)
+- [Das originale WLAN-Modul S8503](docs/wlan-modul.md)
+
+Der USB-Teil beruht auf dem Quellcode von [GNU DataExplorer](https://www.nongnu.org/dataexplorer/). Das Protokoll der Modulbuchse stammt aus eigenen Mitschnitten und der Untersuchung der nicht mehr erhältlichen Graupner-App.
