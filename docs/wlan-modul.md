@@ -6,6 +6,8 @@ Aufdruck auf der Platine: `P879-030 17.03.10`. Verbaut ist ein ESP-12S von Ai-Th
 
 Drei Pins: `TX/RX`, `+5V`, `GND`. Auf der Rückseite gibt es Messpunkte für `3.3V`, `+5V`, `TX`, `RX` und `GND`.
 
+<img src="s8503-belegung.jpg" alt="Rückseite des S8503, Steckerpins von links nach rechts: GND, +5V, TX/RX" width="400">
+
 | Messung | Wert |
 |---|---|
 | `TX/RX` am Stecker gegen `TX` | 332 Ω |

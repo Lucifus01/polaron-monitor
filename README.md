@@ -44,6 +44,10 @@ Getestet mit einem Polaron EX, Firmware 2.100. Firmware-Version 8 läuft am Ger�
 - Die Widerstände sind nötig, weil beide Seiten über dieselbe Leitung senden. Im Original sitzen dort zweimal 330 Ω. Sind sie überbrückt oder zu klein, antwortet der Lader nicht.
 - **USB und Lader dürfen den D1 Mini nie gleichzeitig versorgen.**
 
+Steckerbelegung am originalen WLAN-Modul S8503, das sonst in dieser Buchse steckt (Ansicht auf die Lötseite):
+
+<img src="docs/s8503-belegung.jpg" alt="Rückseite des S8503, Steckerpins von links nach rechts: GND, +5V, TX/RX" width="320">
+
 ## Firmware aufspielen
 
 1. [Arduino IDE](https://www.arduino.cc/en/software) installieren und als zusätzliche Boardverwalter-URL eintragen: `http://arduino.esp8266.com/stable/package_esp8266com_index.json`
