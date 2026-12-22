@@ -1,0 +1,6 @@
+*.log
+*.apk
+__pycache__/
+.vscode/
+build/
+polaron_log.txt

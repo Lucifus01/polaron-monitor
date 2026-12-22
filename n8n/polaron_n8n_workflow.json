@@ -1,0 +1,29 @@
+{
+  "name": "Polaron Ladegerät → Pushover",
+  "nodes": [
+    {
+      "parameters": {"httpMethod": "POST", "path": "polaron", "options": {}},
+      "id": "a3c1f0de-1111-4a01-9c01-000000000001",
+      "name": "Polaron Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 0],
+      "webhookId": "a3c1f0de-1111-4a01-9c01-0000000000ff"
+    },
+    {
+      "parameters": {
+        "userKey": "HIER_USER_KEY_EINTRAGEN",
+        "message": "={{ $json.body.text }}",
+        "priority": "={{ ['fehler', 'verbindung'].includes($json.body.art) ? 1 : 0 }}",
+        "additionalFields": {"title": "={{ $json.body.titel }}"}
+      },
+      "id": "a3c1f0de-1111-4a01-9c01-000000000002",
+      "name": "Pushover",
+      "type": "n8n-nodes-base.pushover",
+      "typeVersion": 1,
+      "position": [260, 0]
+    }
+  ],
+  "connections": {"Polaron Webhook": {"main": [[{"node": "Pushover", "type": "main", "index": 0}]]}},
+  "settings": {"executionOrder": "v1"}
+}
