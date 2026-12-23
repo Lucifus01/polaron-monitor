@@ -1,0 +1,80 @@
+name: Firmware
+
+# Pull Request: baut die Firmware zur Probe, die .bin haengt am Lauf unter "Artifacts".
+# Nach dem Zusammenfuehren in main: legt ein Release mit der .bin zum Herunterladen an.
+on:
+  pull_request:
+    paths: ["firmware/**", ".github/workflows/firmware.yml"]
+  push:
+    branches: [main]
+    paths: ["firmware/**", ".github/workflows/firmware.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SKETCH: firmware/polaron_d1mini
+  # LOLIN(WEMOS) D1 R2 & mini, Flash Size "4MB (FS:2MB OTA:~1019KB)"
+  FQBN: esp8266:esp8266:d1_mini:eesz=4M2M
+  ARDUINO_BOARD_MANAGER_ADDITIONAL_URLS: https://arduino.esp8266.com/stable/package_esp8266com_index.json
+
+jobs:
+  bauen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        name: Versionsnummer lesen
+        run: |
+          v=$(sed -nE 's/^#define VERSION "([0-9.]+)".*/\1/p' "$SKETCH/polaron_d1mini.ino")
+          test -n "$v"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Boardpaket und Bibliothek installieren
+        run: |
+          arduino-cli core update-index
+          arduino-cli core install esp8266:esp8266@3.1.2
+          arduino-cli lib install WiFiManager@2.0.17
+      - name: Kompilieren
+        run: arduino-cli compile --fqbn "$FQBN" --warnings default --output-dir build "$SKETCH"
+      - name: Datei benennen und pruefen
+        env:
+          V: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir fertig
+          cp build/polaron_d1mini.ino.bin "fertig/polaron_d1mini_v$V.bin"
+          grep -qa "~POLARON-D1MINI~V$V~" "fertig/polaron_d1mini_v$V.bin"
+          ls -l fertig
+      - uses: actions/upload-artifact@v4
+        with:
+          name: polaron_d1mini_v${{ steps.version.outputs.version }}
+          path: fertig/*.bin
+          if-no-files-found: error
+
+  release:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: bauen
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: polaron_d1mini_v${{ needs.bauen.outputs.version }}
+          path: fertig
+      - name: Release anlegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.bauen.outputs.version }}
+        run: |
+          if gh release view "v$V" >/dev/null 2>&1; then
+            echo "::warning::Release v$V gibt es schon. Fuer ein neues Release VERSION in der .ino hochzaehlen."
+            exit 0
+          fi
+          text=$(sed -nE "s#^// +$V  (.*)#\1#p" "$SKETCH/polaron_d1mini.ino" | head -1)
+          gh release create "v$V" fertig/*.bin --target "$GITHUB_SHA" --title "Version $V" --notes "$text"
