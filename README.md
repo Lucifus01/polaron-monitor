@@ -146,12 +146,14 @@ Antwortet der Lader über USB nicht, Kabel ab- und wieder anstecken. Nicht gleic
 ```
 firmware/polaron_d1mini/   Firmware für den D1 Mini
 n8n/                       Workflow zum Importieren
+gehaeuse/                  Gehäuse zum Drucken (STL) mit Anleitung
 usb/                       Python-Skripte für den USB-Weg
 werkzeuge/                 Skripte, mit denen das Protokoll ermittelt wurde
 .github/workflows/         baut die .bin bei Pull Request und Release
 docs/                      Anschlussplan, Protokoll, WLAN-Modul
 ```
 
+- [Gehäuse zum Drucken](gehaeuse/README.md)
 - [Protokoll, Status- und Fehlercodes](docs/protokoll.md)
 - [Das originale WLAN-Modul S8503](docs/wlan-modul.md)
 
