@@ -757,8 +757,7 @@ void setup() {
   web.on("/version", HTTP_GET, version);
   web.on("/update", HTTP_GET, [] { web.send_P(200, "text/html; charset=utf-8", UPDATE_SEITE); });
   web.on("/update", HTTP_POST, updateAntwort, updateEmpfang);
-  static const char *kopfzeilen[] = {"X-Polaron"};
-  web.collectHeaders(kopfzeilen, 1);
+  web.collectHeaders("X-Polaron");
   startKennung = ESP.random();
   web.begin();
   naechste = millis();
