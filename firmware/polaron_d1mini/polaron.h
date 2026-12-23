@@ -59,6 +59,7 @@ inline const uint8_t *findeBlock(const uint8_t *d, size_t n) {
 
 struct Werte {
   int status = 0, code = 0, minuten = 0, sekunden = 0, speicher = 0, mV = 0, mA = 0, mAh = 0, zelle[7] = {0};
+  int riZelle[7] = {0}, riAkku = 0;              // Innenwiderstand in 0,1 Milliohm
 };
 
 inline int wort(const uint8_t *n, int i) { return (int16_t)(n[2 * i] << 8 | n[2 * i + 1]); }
@@ -74,7 +75,11 @@ inline Werte liesAusgang(const uint8_t *n, int nr) {
   w.mV = wort(n, 12 + v);
   w.mA = wort(n, 13 + v);
   w.mAh = wort(n, 14 + v);
-  for (int i = 0; i < 7; i++) w.zelle[i] = wort(n, 19 + v + i);
+  for (int i = 0; i < 7; i++) {
+    w.zelle[i] = wort(n, 19 + v + i);
+    w.riZelle[i] = (uint16_t)wort(n, 26 + v + i);
+  }
+  w.riAkku = (uint16_t)wort(n, 42 + v);
   return w;
 }
 
@@ -108,6 +113,36 @@ inline std::string fehlerText(int c) {
   return c >= 0 && c < 20 ? t[c] : "Unbekannter Fehler";
 }
 
+// Lade- oder Entladeprogramm, leer wenn unbekannt
+inline std::string programmText(const Werte &w) {
+  int c = w.code & 0xFF;
+  if (w.status != 1 && w.status != 2) return "";
+  switch (c) {
+    case 0: case 1: return "Automatik";
+    case 2: return "Normal";
+    case 3: return "Linear";
+    case 4: return w.status == 1 ? "CC-CV" : "Link";
+  }
+  if (w.status == 1) switch (c) {
+    case 5: return "Lagern";
+    case 6: return "CV-Link";
+    case 8: return "Schnell";
+    case 13: return "Lagern (schnell)";
+  }
+  return "";
+}
+
+// Warum der Vorgang zu Ende ist, nur bei Status "Fertig"
+inline std::string endeText(const Werte &w) {
+  static const char *t[] = {
+      "Delta-Peak", "Zero-Peak", "voll (CC-CV)", "Spannung erreicht", "Temperaturgrenze",
+      "CV-Schnellladung beendet", "Kapazitätsgrenze", "Zellen angeglichen", "Spannung stabil",
+      "Zeitgrenze", "Heizen beendet", "Motorlauf beendet", "Lagerspannung erreicht",
+      "Balancieren", "Lagerspannung erreicht (schnell)"};
+  int c = w.code & 0xFF;
+  return w.status == 5 && c < 15 ? t[c] : "";
+}
+
 inline std::string komma(int tausendstel, int stellen) {
   char b[24];
   snprintf(b, sizeof b, "%.*f", stellen, tausendstel / 1000.0);
@@ -115,17 +150,19 @@ inline std::string komma(int tausendstel, int stellen) {
   return b;
 }
 
-inline std::string werteText(const Werte &w) {
+inline std::string werteText(const Werte &w, bool mitZellen = true) {
   char z[8];
   snprintf(z, sizeof z, "%02d", w.sekunden);
   std::string t = std::to_string(w.mAh) + " mAh in " + std::to_string(w.minuten) + ":" + z +
                   " min, " + komma(w.mV, 2) + " V", zellen;
+  std::string ende = endeText(w);
+  if (mitZellen && !ende.empty()) t += "\nEnde: " + ende;
   for (int m : w.zelle)
-    if (m > 0) zellen += (zellen.empty() ? "" : " / ") + komma(m, 3);
+    if (mitZellen && m > 0) zellen += (zellen.empty() ? "" : " / ") + komma(m, 3);
   return zellen.empty() ? t : t + "\nZellen: " + zellen + " V";
 }
 
-struct Meldung { std::string art, titel, text; int ausgang = 0; };
+struct Meldung { std::string art, titel, text; int ausgang = 0; bool direkt = false; };
 
 // Merkt sich einen Ausgang und erkennt Ladeende und Fehler
 class Ausgang {
@@ -187,6 +224,67 @@ class Ausgang {
   long spur_ = 0;
 };
 
+// Zeichnet Spannung und Strom eines Vorgangs auf (nur im Arbeitsspeicher).
+// Ist der Platz voll, faellt jeder zweite Punkt weg und der Abstand waechst.
+class Verlauf {
+ public:
+  static const int MAX = 120;
+  struct Punkt { int32_t s; int16_t mV, mA; };
+
+  void nimm(const Werte &w, int32_t jetzt) {
+    if (w.status == 6) { lief_ = false; return; }   // Kurve bis zum Fehler behalten
+    int32_t dauer = w.minuten * 60L + w.sekunden;
+    bool aktiv = w.status != 0 && w.status != 5;
+    if (aktiv) {
+      bool vonVorn = lief_ && w.status == letzte.status && w.status != 11 &&
+                     dauer < dauer_ && w.mAh < letzte.mAh;
+      if (!lief_ || vonVorn) {
+        leeren();
+        start_ = jetzt - dauer;
+      }
+      punkt(w, jetzt - start_, false);
+    } else if (lief_) {
+      if (w.status == 5) punkt(w, jetzt - start_, true);
+    } else if (w.mAh > 0 && (dauer != dauer_ || w.mAh != letzte.mAh)) {
+      leeren();                                     // Vorgang zwischen zwei Abfragen
+    } else if (w.status == 0) {
+      return;                                       // nichts los, letzten Vorgang behalten
+    }
+    lief_ = aktiv;
+    dauer_ = dauer;
+    letzte = w;
+    habe = true;
+  }
+
+  int anzahl() const { return n_; }
+  uint32_t stand() const { return stand_; }          // aendert sich mit jeder Aenderung
+  const Punkt &operator[](int i) const { return p_[i]; }
+
+  Werte letzte;                                     // letzte Werte des Vorgangs
+  bool habe = false;
+
+ private:
+  void leeren() { n_ = 0; abstand_ = 5; stand_++; }
+  void punkt(const Werte &w, int32_t s, bool schluss) {
+    if (n_ && s - p_[n_ - 1].s < abstand_) {
+      if (!schluss) return;
+      n_--;
+    }
+    if (n_ == MAX) {
+      for (int i = 0; i < MAX / 2; i++) p_[i] = p_[2 * i];
+      n_ = MAX / 2;
+      abstand_ = (p_[n_ - 1].s - p_[0].s) / (n_ - 1) * 9 / 10;
+    }
+    p_[n_++] = {s, (int16_t)w.mV, (int16_t)w.mA};
+    stand_++;
+  }
+  Punkt p_[MAX];
+  int n_ = 0;
+  int32_t start_ = 0, abstand_ = 5, dauer_ = -1;
+  uint32_t stand_ = 0;
+  bool lief_ = false;
+};
+
 inline std::string json(const Meldung &m) {
   auto q = [](const std::string &s) {
     std::string r = "\"";
@@ -199,3 +297,51 @@ inline std::string json(const Meldung &m) {
   return "{\"art\":" + q(m.art) + ",\"ausgang\":" + std::to_string(m.ausgang) +
          ",\"titel\":" + q(m.titel) + ",\"text\":" + q(m.text) + "}";
 }
+
+// Schluessel von Pushover: 30 Zeichen, nur Buchstaben und Ziffern
+inline bool schluesselOk(const char *s) {
+  size_t n = strlen(s);
+  for (size_t i = 0; i < n; i++)
+    if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'A' && s[i] <= 'Z') || (s[i] >= 'a' && s[i] <= 'z')))
+      return false;
+  return n == 30;
+}
+
+inline std::string urlKodiert(const std::string &s) {
+  std::string r;
+  char b[4];
+  for (unsigned char c : s) {
+    if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+        c == '-' || c == '_' || c == '.') r += (char)c;
+    else { snprintf(b, sizeof b, "%%%02X", c); r += b; }
+  }
+  return r;
+}
+
+// Formulardaten fuer https://api.pushover.net/1/messages.json
+inline std::string pushoverDaten(const Meldung &m, const char *token, const char *user) {
+  bool wichtig = m.art == "fehler" || m.art == "verbindung";
+  return std::string("token=") + token + "&user=" + user + "&title=" + urlKodiert(m.titel) +
+         "&message=" + urlKodiert(m.text) + (wichtig ? "&priority=1" : "");
+}
+
+// Jede Firmware dieses Projekts traegt diese Kennung. Eine Datei ohne sie wird beim
+// Update per WLAN abgelehnt, zum Beispiel die Firmware eines anderen Geraets.
+static const char KENNUNG[] = "~POLARON-D1MINI~";
+
+class KennungSuche {
+ public:
+  void start() { k_ = 0; gefunden = false; }
+  void lies(const uint8_t *d, size_t n) {      // darf in beliebigen Stuecken kommen
+    const size_t ende = sizeof KENNUNG - 1;
+    for (size_t i = 0; i < n && !gefunden; i++) {
+      if (d[i] == (uint8_t)KENNUNG[k_]) k_++;
+      else k_ = d[i] == (uint8_t)KENNUNG[0] ? 1 : 0;
+      gefunden = k_ == ende;
+    }
+  }
+  bool gefunden = false;
+
+ private:
+  size_t k_ = 0;
+};

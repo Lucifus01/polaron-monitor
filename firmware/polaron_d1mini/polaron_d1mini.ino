@@ -1,12 +1,15 @@
 // ============================================================================
-//  VERSION 8  (22.12.2026)
+//  VERSION 11  (23.12.2026)
 // ============================================================================
-#define VERSION "8"
+#define VERSION "11"
 #pragma message "Polaron D1 Mini, Firmware-Version " VERSION
 
-// Graupner Polaron EX -> n8n, mit einem D1 Mini (ESP8266) an der Modulbuchse
+// Graupner Polaron EX -> Pushover und/oder n8n, mit einem D1 Mini (ESP8266) an der Modulbuchse
 //
 // Aenderungen:
+//  11  Neue Firmware laesst sich per WLAN aufspielen (Einstellungen -> Firmware aktualisieren)
+//  10  Push-Nachrichten auch ohne n8n direkt an Pushover, eigene Seite "Einstellungen"
+//   9  Kurven fuer Spannung und Strom, Zellbalken, Innenwiderstand, Programm und Endegrund
 //   8  Versionsnummer im Code, beim Kompilieren, auf der Statusseite und in der Testnachricht
 //   7  Taster fuer Pause und Stopp, LED fuer Pause
 //   6  Stopp wird am Status des Laders geprueft, Fehler lassen sich bestaetigen
@@ -25,22 +28,36 @@
 // Der Lader wird nur gelesen. Einzige Ausnahme ist der Stopp-Befehl: Er bestaetigt
 // ein Ladeende, sonst bliebe der Touchscreen gesperrt, und dient als Notstopp.
 //
+// Meldewege (Statusseite -> Einstellungen):
+//   nur Pushover        Nachrichten gehen direkt an api.pushover.net
+//   nur n8n             Nachrichten gehen an den Webhook
+//   beides              n8n zuerst, Pushover springt nach 60 Sekunden Ausfall ein
+//
 // Jede Abfrage sperrt fuer kurze Zeit den Touchscreen des Laders. Deshalb wird
 // nur selten abgefragt, und die Statusseite hat einen Pausenknopf.
 #include <ESP8266WiFi.h>
 #include <ESP8266HTTPClient.h>
+#include <WiFiClientSecure.h>
 #include <ESP8266WebServer.h>
 #include <ESP8266mDNS.h>
 #include <LittleFS.h>
+#include <Updater.h>
 #include <WiFiManager.h>
 #include <deque>
+#include <memory>
 #include <time.h>
 #include "polaron.h"
 #include "seite.h"
 
-static const char WEBHOOK_VORGABE[] = "http://n8n.example:5678/webhook/polaron";
+static const char WEBHOOK_VORGABE[] = "";      // Adresse kommt in die Einstellungen, nicht hierher
 static const int FEHLVERSUCHE = 6;             // danach "Verbindung verloren"
 static const uint32_t PAUSE_MS = 5 * 60000UL;     // Dauer einer Pause in ms
+
+static const uint32_t RESERVE_MS = 60000UL;       // so lange darf n8n ausfallen
+static const char PUSHOVER_HOST[] = "api.pushover.net";
+
+// Steht in der .bin-Datei, damit die Update-Seite Projekt und Version erkennt
+static const char FIRMWARE[] = "~POLARON-D1MINI~V" VERSION "~";
 
 static const uint8_t TASTER = D5, LED_PAUSE = D6;
 
@@ -48,8 +65,12 @@ ESP8266WebServer web(80);
 String zuletzt[2];                             // letzter Vorgang je Ausgang
 Ausgang ausgang1(1), ausgang2(2);
 Werte werte1, werte2;
+Verlauf verlauf1, verlauf2;                    // Kurven, gehen beim Ausschalten verloren
 std::deque<Meldung> offen;
 String webhook = WEBHOOK_VORGABE, letzteMeldung = "noch keine";
+String poToken, poUser, pushoverFehler;        // Pushover: API-Token, User Key, Ablehnung
+uint32_t n8nFehltSeit = 0;                     // 0 = n8n antwortet
+bool jetztDirekt = false;                      // n8n faellt aus, naechster Versuch ueber Pushover
 bool neuEingerichtet = false, habeDaten = false, wartet = false, pausiert = false;
 int intervall = 60, fehlversuche = 0;          // Sekunden zwischen zwei Abfragen
 uint32_t naechste = 0, pauseSeit = 0;
@@ -59,6 +80,10 @@ uint32_t stoppUm = 0, stoppSeit = 0;
 bool stoppPruefen = false;                     // nach einem Stopp erst neu lesen
 bool fertigBestaetigt = false;                 // letzter Status zweimal gelesen
 String stoppInfo;
+String updateFehler;                           // leer = bisher alles in Ordnung
+bool updateFertig = false;
+KennungSuche kennung;
+uint32_t neustartUm = 0, startKennung = 0;     // startKennung: neu bei jedem Start
 uint8_t puffer[700];
 size_t fuell = 0;
 uint32_t letzterBlock = 0, letzteAbfrage = 0, antwortUm = 0, abfrageUm = 0, sendeUm = 0;
@@ -144,6 +169,8 @@ void verarbeite(const uint8_t *n) {
   fehlversuche = 0;
   werte1 = liesAusgang(n, 1);
   werte2 = liesAusgang(n, 2);
+  verlauf1.nimm(werte1, millis() / 1000);
+  verlauf2.nimm(werte2, millis() / 1000);
   neu = neu || werte1.status != alt1 || werte2.status != alt2;
   naechste = millis() + (neu ? 0 : intervall * 1000UL);   // neuen Status gleich nochmal pruefen
   if (werte1.status != 5 && !stoppWunsch[0]) stoppVersuche[0] = 0;
@@ -252,25 +279,85 @@ void lader() {
   }
 }
 
-void melden() {
-  if (offen.empty() || WiFi.status() != WL_CONNECTED || (int32_t)(millis() - sendeUm) < 0) return;
+int sendeN8n(const Meldung &m) {
   WiFiClient client;
   HTTPClient http;
   http.setTimeout(4000);
-  int code = -1;
-  if (http.begin(client, webhook)) {
-    http.addHeader("Content-Type", "application/json");
-    code = http.POST(String(json(offen.front()).c_str()));
-    http.end();
-  }
-  letzteMeldung = offen.front().titel.c_str();
-  if (code >= 200 && code < 300) {
-    letzteMeldung += " (zugestellt)";
+  if (!http.begin(client, webhook)) return -1;
+  http.addHeader("Content-Type", "application/json");
+  int code = http.POST(String(json(m).c_str()));
+  http.end();
+  return code;
+}
+
+// Verschluesselt, aber ohne Pruefung des Zertifikats: Ein fest eingebautes Zertifikat
+// wuerde irgendwann ablaufen, und dann kaemen keine Nachrichten mehr.
+int sendePushover(const Meldung &m) {
+  static bool kleinePuffer = false;            // Server erlaubt kurze Datenpakete
+  if (!kleinePuffer)
+    kleinePuffer = BearSSL::WiFiClientSecure::probeMaxFragmentLength(PUSHOVER_HOST, 443, 1024);
+  std::unique_ptr<BearSSL::WiFiClientSecure> client(new BearSSL::WiFiClientSecure);
+  client->setInsecure();
+  if (kleinePuffer) client->setBufferSizes(1024, 1024);
+  else client->setBufferSizes(ESP.getMaxFreeBlockSize() > 26000 ? 16384 : 6144, 1024);
+  HTTPClient http;
+  http.setTimeout(8000);
+  if (!http.begin(*client, String("https://") + PUSHOVER_HOST + "/1/messages.json")) return -1;
+  http.addHeader("Content-Type", "application/x-www-form-urlencoded");
+  int code = http.POST(String(pushoverDaten(m, poToken.c_str(), poUser.c_str()).c_str()));
+  http.end();
+  return code;
+}
+
+bool pushoverBereit() {
+  return poToken.length() && poUser.length() && !pushoverFehler.length();
+}
+
+void melden() {
+  if (offen.empty() || WiFi.status() != WL_CONNECTED || (int32_t)(millis() - sendeUm) < 0) return;
+  const Meldung m = offen.front();
+  String name = m.titel.c_str();
+  bool n8n = webhook.length() && !m.direkt;
+  if (!n8n && !pushoverBereit()) {
+    letzteMeldung = name + " (nicht gesendet: ";
+    if (pushoverFehler.length()) letzteMeldung += pushoverFehler;
+    else letzteMeldung += "kein Meldeweg eingerichtet";
+    letzteMeldung += ")";
     offen.pop_front();
-  } else {
-    letzteMeldung += " (n8n-Fehler " + String(code) + ", neuer Versuch folgt)";
-    sendeUm = millis() + 10000;
+    return;
   }
+  if (n8n && !(jetztDirekt && pushoverBereit())) {
+    int code = sendeN8n(m);
+    if (code >= 200 && code < 300) {
+      n8nFehltSeit = 0;
+      letzteMeldung = name + " (über n8n zugestellt)";
+      offen.pop_front();
+      return;
+    }
+    if (!n8nFehltSeit) n8nFehltSeit = max((uint32_t)millis(), (uint32_t)1);
+    letzteMeldung = name + " (n8n-Fehler " + String(code) + ", neuer Versuch folgt)";
+    jetztDirekt = pushoverBereit() && millis() - n8nFehltSeit >= RESERVE_MS;
+    sendeUm = millis() + (jetztDirekt ? 500 : 10000);
+    return;
+  }
+  jetztDirekt = false;
+  int code = sendePushover(m);
+  if (code >= 200 && code < 300) {
+    letzteMeldung = name + " (direkt über Pushover zugestellt)";
+    offen.pop_front();
+    return;
+  }
+  sendeUm = millis() + 10000;
+  if (code >= 400 && code < 500) {             // derselbe Versuch wuerde wieder abgelehnt
+    pushoverFehler = code == 429 ? "Monatslimit bei Pushover erreicht"
+                                 : "Pushover lehnt ab, bitte Schlüssel prüfen";
+    pushoverFehler += " (Code " + String(code) + ")";
+    letzteMeldung = name + " (nicht gesendet: " + pushoverFehler + ")";
+    if (!n8n) offen.pop_front();
+    return;
+  }
+  letzteMeldung = name + " (Pushover-Fehler " + String(code) + (m.direkt ? ")" : ", neuer Versuch folgt)");
+  if (m.direkt) offen.pop_front();             // Test nicht endlos wiederholen
 }
 
 String html(String s) {
@@ -281,22 +368,68 @@ String html(String s) {
   return s;
 }
 
+// Zellen und Innenwiderstand als Rohwerte, gezeichnet wird im Browser
+String liste(const int *w) {
+  String t;
+  for (int i = 0; i < 7; i++) {
+    if (i) t += ",";
+    t += String(w[i]);
+  }
+  return t;
+}
+
+// Punkte einer Kurve: [Sekunden, mV, mA]
+void kurve() {
+  const Verlauf &v = web.arg("a").toInt() == 2 ? verlauf2 : verlauf1;
+  String s;
+  s.reserve(v.anzahl() * 20 + 40);
+  s += F("{\"p\":[");
+  for (int i = 0; i < v.anzahl(); i++) {
+    s += i ? F(",[") : F("[");
+    s += String((long)v[i].s);
+    s += ",";
+    s += String((int)v[i].mV);
+    s += ",";
+    s += String((int)v[i].mA);
+    s += "]";
+  }
+  s += F("]}");
+  web.send(200, "application/json", s);
+}
+
 void inhalt() {
-  auto block = [](int nr, const Werte &w) {
+  auto block = [](int nr, const Werte &w, const Verlauf &v) {
     std::string s = statusText(w.status);
     if (w.status == 6) s += ": " + fehlerText(w.code);
+    std::string zusatz = w.status == 5 ? endeText(w) : programmText(w);
+    if (!zusatz.empty()) s += ": " + zusatz;
+    if (balanciert(w)) s += ", balanciert noch";
     String t = F("<h2>Ausgang ");
     t += String(nr);
     t += F("</h2><p><b>");
     t += html(s.c_str());
     t += F("</b><br>");
     if (w.status) {
-      t += html(werteText(w).c_str());
-      t += F("<br>");
+      t += html(werteText(w, false).c_str());
+      t += F(", ");
       t += komma(w.mA, 2).c_str();
       t += F(" A");
     }
     t += F("</p>");
+    if (v.habe) {
+      if (w.status == 0 || w.status == 6) t += F("<h3>Letzter Vorgang</h3>");
+      t += F("<div class=z data-z=\"");
+      t += liste(v.letzte.zelle);
+      t += F("\" data-r=\"");
+      t += liste(v.letzte.riZelle);
+      t += F("\" data-a=");
+      t += String(v.letzte.riAkku);
+      t += F("></div><div class=k data-a=");
+      t += String(nr);
+      t += F(" data-n=");
+      t += String(v.anzahl() > 1 ? v.stand() : 0);
+      t += F("></div>");
+    }
     if (zuletzt[nr - 1].length()) {
       t += F("<p><small>Zuletzt:<br>");
       t += html(zuletzt[nr - 1]);
@@ -313,10 +446,10 @@ void inhalt() {
     return t;
   };
   String s;
-  s.reserve(3500);
+  s.reserve(4500);
   if (habeDaten) {
-    s += block(1, werte1);
-    s += block(2, werte2);
+    s += block(1, werte1, verlauf1);
+    s += block(2, werte2, verlauf2);
     s += F("<p>Stand: vor ");
     s += String((millis() - letzterBlock) / 1000);
     s += F(" Sekunden</p>");
@@ -346,8 +479,15 @@ void inhalt() {
   }
   s += F("<hr><p>Letzte Meldung: ");
   s += html(letzteMeldung);
-  s += F("<br>Ziel: ");
-  s += html(webhook);
+  s += F("<br>Meldeweg: ");
+  bool po = poToken.length() && poUser.length();
+  if (webhook.length()) s += po ? F("n8n, bei Ausfall direkt Pushover") : F("n8n");
+  else s += po ? F("direkt Pushover") : F("<b>keiner eingerichtet</b>");
+  if (pushoverFehler.length()) {
+    s += F("<br><b>");
+    s += html(pushoverFehler);
+    s += F("</b>");
+  }
   s += F("<br>WLAN: ");
   s += String(WiFi.RSSI());
   s += F(" dBm<br>Firmware-Version " VERSION ", l&auml;uft seit ");
@@ -357,8 +497,8 @@ void inhalt() {
   s += F(", frei: ");
   s += String(ESP.getFreeHeap());
   s += F(" Byte</p><form method=post action=/test>"
-       "<button>Testnachricht senden</button></form><form method=post action=/neu>"
-       "<button>WLAN und n8n-Adresse neu einrichten</button></form><!--ende-->");
+       "<button>Testnachricht senden</button></form>"
+       "<form action=/einstellungen><button>Einstellungen</button></form><!--ende-->");
   web.send(200, "text/html; charset=utf-8", s);
 }
 
@@ -367,8 +507,150 @@ void zurueck() {
   web.send(303);
 }
 
-void testmeldung() {
+void schreibe(const char *datei, const String &wert) {
+  if (File f = LittleFS.open(datei, "w")) {
+    f.print(wert);
+    f.close();
+  }
+}
+
+// Gespeicherte Schluessel werden nie angezeigt, nur ob welche da sind
+void einstellungen(const String &hinweis) {
+  String s;
+  s.reserve(2800);
+  s += F("<!DOCTYPE html><html lang=de><meta charset=utf-8>"
+         "<meta name=viewport content=\"width=device-width\"><title>Polaron: Einstellungen</title>"
+         "<style>:root{color-scheme:light dark}body{font:17px sans-serif;max-width:32em;margin:2em auto;"
+         "padding:0 1em}input:not([type=checkbox]){font:inherit;width:100%;box-sizing:border-box;padding:.4em}"
+         "button{font:inherit;padding:.5em 1em;margin:.3em 0}label{display:block;margin:.8em 0}</style>"
+         "<h1>Einstellungen</h1>");
+  if (hinweis.length()) {
+    s += F("<p><b>");
+    s += html(hinweis);
+    s += F("</b></p>");
+  }
+  bool po = poToken.length() && poUser.length();
+  s += F("<form method=post action=/einstellungen autocomplete=off><h2>Pushover</h2><p>");
+  s += po ? F("Schl&uuml;ssel sind gespeichert. Felder leer lassen, um sie zu behalten.")
+          : F("Noch nicht eingerichtet. Beide Schl&uuml;ssel gibt es auf pushover.net.");
+  s += F("</p><label>User Key<input name=u maxlength=40></label>"
+         "<label>API-Token der Anwendung<input name=t maxlength=40></label>");
+  if (po) s += F("<label><input type=checkbox name=l value=1> Pushover-Schl&uuml;ssel l&ouml;schen</label>");
+  s += F("<h2>n8n (optional)</h2><label>Adresse des Webhooks, leer = ohne n8n"
+         "<input name=w maxlength=120 value=\"");
+  s += html(webhook);
+  s += F("\"></label><p>Sind n8n und Pushover eingetragen, geht alles &uuml;ber n8n. Antwortet n8n eine Minute "
+         "lang nicht, schickt der D1 Mini die Nachricht selbst an Pushover.</p>"
+         "<button>Speichern</button></form>");
+  if (po) s += F("<form method=post action=/testdirekt><button>Pushover direkt testen</button></form>");
+  s += F("<h2>Firmware</h2><p>Installiert ist Version " VERSION ".</p><form action=/update>"
+         "<button>Firmware aktualisieren</button></form>"
+         "<h2>WLAN</h2><form method=post action=/neu onsubmit=\"return confirm('WLAN-Zugang wirklich l&ouml;schen?')\">"
+         "<button>WLAN neu einrichten</button></form><p><a href=/>Zur&uuml;ck zur Statusseite</a></p></html>");
+  web.send(200, "text/html; charset=utf-8", s);
+}
+
+void speichereEinstellungen() {
+  String w = web.arg("w"), t = web.arg("t"), u = web.arg("u");
+  w.trim();
+  t.trim();
+  u.trim();
+  if (w.length() && !w.startsWith("http://")) {
+    einstellungen("Nicht gespeichert: Die Adresse von n8n muss mit http:// beginnen.");
+    return;
+  }
+  if ((t.length() && !schluesselOk(t.c_str())) || (u.length() && !schluesselOk(u.c_str()))) {
+    einstellungen("Nicht gespeichert: Ein Pushover-Schlüssel hat genau 30 Buchstaben und Ziffern.");
+    return;
+  }
+  bool loeschen = web.arg("l") == "1";
+  if (loeschen || t.length()) schreibe("/po_token.txt", poToken = loeschen ? String() : t);
+  if (loeschen || u.length()) schreibe("/po_user.txt", poUser = loeschen ? String() : u);
+  schreibe("/webhook.txt", webhook = w);
+  pushoverFehler = "";
+  n8nFehltSeit = 0;
+  jetztDirekt = false;
+  sendeUm = millis();
+  einstellungen((poToken.length() > 0) != (poUser.length() > 0)
+                    ? "Gespeichert, aber es fehlt noch einer der beiden Pushover-Schlüssel."
+                    : "Gespeichert.");
+}
+
+// Waehrend eines Vorgangs kein Update: Kurve und Meldung gingen beim Neustart verloren
+String updateSperre() {
+  const Werte *w[] = {&werte1, &werte2};
+  for (int i = 0; i < 2; i++) {
+    int s = w[i]->status;
+    if (habeDaten && ((s != 0 && s != 5 && s != 6) || balanciert(*w[i])))
+      return "Ausgang " + String(i + 1) + " arbeitet gerade. Ein Update geht erst, wenn er fertig ist.";
+  }
+  return "";
+}
+
+uint32_t updatePlatz() { return (ESP.getFreeSketchSpace() - 0x1000) & 0xFFFFF000; }
+
+void version() {
+  String s = F("{\"version\":\"" VERSION "\",\"firmware\":\"");
+  s += FIRMWARE;
+  s += F("\",\"start\":");
+  s += String((unsigned long)startKennung);
+  s += F(",\"platz\":");
+  s += String((unsigned long)updatePlatz());
+  s += F(",\"sperre\":\"");
+  s += updateSperre();
+  s += F("\"}");
+  web.send(200, "application/json", s);
+}
+
+// Nimmt die Datei stueckweise an. Umgeschaltet wird erst nach dem letzten Stueck.
+void updateEmpfang() {
+  HTTPUpload &u = web.upload();
+  if (u.status == UPLOAD_FILE_START) {
+    updateFertig = false;
+    kennung.start();
+    updateFehler = updateSperre();
+    // Fremde Webseiten koennen diese Kopfzeile nicht mitschicken
+    if (web.header("X-Polaron") != "1") updateFehler = "Bitte die Update-Seite benutzen.";
+    if (!updateFehler.length() && !Update.begin(updatePlatz()))
+      updateFehler = "Update nicht möglich (Code " + String((int)Update.getError()) +
+                     "). Bitte den D1 Mini einmal stromlos machen.";
+  } else if (u.status == UPLOAD_FILE_WRITE) {
+    if (updateFehler.length()) return;
+    if (u.totalSize == 0 && u.currentSize && u.buf[0] != 0xE9) updateFehler = "Das ist keine Firmware-Datei.";
+    else if (Update.write(u.buf, u.currentSize) != u.currentSize)
+      updateFehler = "Fehler beim Schreiben (Code " + String((int)Update.getError()) + ").";
+    kennung.lies(u.buf, u.currentSize);
+    if (updateFehler.length()) Update.end();   // verwirft das Empfangene
+  } else if (u.status == UPLOAD_FILE_END) {
+    if (updateFehler.length()) return;
+    if (!kennung.gefunden) {
+      Update.end();
+      updateFehler = "Das ist keine Firmware für den Polaron-Monitor.";
+    } else if (Update.end(true)) {
+      updateFertig = true;
+    } else {
+      updateFehler = "Die Datei ist fehlerhaft (Code " + String((int)Update.getError()) + ").";
+    }
+  } else if (u.status == UPLOAD_FILE_ABORTED) {
+    Update.end();
+    updateFehler = "Übertragung abgebrochen.";
+  }
+}
+
+void updateAntwort() {
+  if (updateFertig) {
+    web.send(200, "text/plain; charset=utf-8", "ok");
+    neustartUm = millis() + 1000;
+    return;
+  }
+  if (!updateFehler.length()) updateFehler = "Es kam keine Datei an.";
+  web.send(400, "text/plain; charset=utf-8", updateFehler + " Die bisherige Version bleibt installiert.");
+  updateFehler = "";
+}
+
+void testmeldung(bool direkt) {
   Meldung m;
+  m.direkt = direkt;
   m.art = "test";
   m.titel = "Polaron: D1 Mini bereit (Version " VERSION ")";
   m.text = std::string("Statusseite: http://") + WiFi.localIP().toString().c_str();
@@ -388,6 +670,14 @@ void setup() {
     webhook = f.readString();
     f.close();
   }
+  if (File f = LittleFS.open("/po_token.txt", "r")) {
+    poToken = f.readString();
+    f.close();
+  }
+  if (File f = LittleFS.open("/po_user.txt", "r")) {
+    poUser = f.readString();
+    f.close();
+  }
   if (File f = LittleFS.open("/takt.txt", "r")) {
     int t = f.readString().toInt();
     intervall = constrain(t, 30, 300);
@@ -402,8 +692,12 @@ void setup() {
   WiFi.mode(WIFI_STA);
   WiFi.hostname("polaron");
   WiFiManager wm;
-  WiFiManagerParameter ziel("ziel", "Adresse des n8n-Webhooks", webhook.c_str(), 120);
+  WiFiManagerParameter ziel("ziel", "n8n-Webhook (optional)", webhook.c_str(), 120);
+  WiFiManagerParameter user("user", "Pushover User Key (optional)", "", 40);
+  WiFiManagerParameter token("token", "Pushover API-Token (optional)", "", 40);
   wm.setDebugOutput(false);
+  wm.addParameter(&user);
+  wm.addParameter(&token);
   wm.addParameter(&ziel);
   wm.setConnectTimeout(30);
   wm.setConfigPortalTimeout(300);
@@ -412,11 +706,13 @@ void setup() {
   if (neuEingerichtet) {
     webhook = ziel.getValue();
     webhook.trim();
-    if (File f = LittleFS.open("/webhook.txt", "w")) {
-      f.print(webhook);
-      f.close();
-    }
-    testmeldung();
+    schreibe("/webhook.txt", webhook);
+    String u = user.getValue(), k = token.getValue();
+    u.trim();
+    k.trim();
+    if (schluesselOk(u.c_str())) schreibe("/po_user.txt", poUser = u);
+    if (schluesselOk(k.c_str())) schreibe("/po_token.txt", poToken = k);
+    testmeldung(false);
   }
   WiFi.setAutoReconnect(true);
   MDNS.begin("polaron");
@@ -424,7 +720,11 @@ void setup() {
 
   web.on("/", HTTP_GET, [] { web.send_P(200, "text/html; charset=utf-8", SEITE); });
   web.on("/inhalt", HTTP_GET, inhalt);
-  web.on("/test", HTTP_POST, [] { testmeldung(); zurueck(); });
+  web.on("/kurve", HTTP_GET, kurve);
+  web.on("/test", HTTP_POST, [] { testmeldung(false); zurueck(); });
+  web.on("/testdirekt", HTTP_POST, [] { testmeldung(true); zurueck(); });
+  web.on("/einstellungen", HTTP_GET, [] { einstellungen(""); });
+  web.on("/einstellungen", HTTP_POST, speichereEinstellungen);
   web.on("/pause", HTTP_POST, [] {
     pause();
     zurueck();
@@ -454,11 +754,17 @@ void setup() {
     delay(500);
     ESP.restart();
   });
+  web.on("/version", HTTP_GET, version);
+  web.on("/update", HTTP_GET, [] { web.send_P(200, "text/html; charset=utf-8", UPDATE_SEITE); });
+  web.on("/update", HTTP_POST, updateAntwort, updateEmpfang);
+  web.collectHeaders("X-Polaron");
+  startKennung = ESP.random();
   web.begin();
   naechste = millis();
 }
 
 void loop() {
+  if (neustartUm && (int32_t)(millis() - neustartUm) >= 0) ESP.restart();
   taster();
   lader();
   web.handleClient();

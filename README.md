@@ -1,8 +1,8 @@
 # polaron-monitor
 
-Graupner Polaron EX mit einem D1 Mini überwachen: Push-Nachricht bei Ladeende und Fehlern über n8n und Pushover.
+Graupner Polaron EX mit einem D1 Mini überwachen: Push-Nachricht bei Ladeende und Fehlern, direkt über Pushover oder über n8n.
 
-Der D1 Mini (ESP8266) steckt an der Buchse, die sonst das Graupner-WLAN-Modul S8503 nutzt. Er fragt beide Ausgänge regelmäßig ab, zeigt sie auf einer Statusseite im Heimnetz und meldet Änderungen an einen n8n-Webhook. App, Cloud und das originale WLAN-Modul werden nicht gebraucht.
+Der D1 Mini (ESP8266) steckt an der Buchse, die sonst das Graupner-WLAN-Modul S8503 nutzt. Er fragt beide Ausgänge regelmäßig ab, zeigt sie auf einer Statusseite im Heimnetz und meldet Änderungen direkt an Pushover, an einen n8n-Webhook oder an beide. App, Cloud und das originale WLAN-Modul werden nicht gebraucht.
 
 > **Sicherheit**
 > - Die Nachricht ersetzt keine Aufsicht. Akkus nicht unbeaufsichtigt laden.
@@ -14,7 +14,9 @@ Der D1 Mini (ESP8266) steckt an der Buchse, die sonst das Graupner-WLAN-Modul S8
 
 - Push-Nachricht bei Ladeende, Abbruch, Fehler (im Klartext) und Verbindungsverlust
 - erkennt auch kurze Vorgänge, die komplett zwischen zwei Abfragen liegen
-- Statusseite mit Spannung, Strom, mAh, Dauer, Zellspannungen und letztem Vorgang
+- Statusseite mit Spannung, Strom, mAh, Dauer, Zellspannungen, Innenwiderstand und letztem Vorgang
+- Kurven für Spannung und Strom des laufenden oder letzten Vorgangs (gehen beim Ausschalten verloren)
+- neue Firmware per WLAN aufspielen
 - Stopp und Pause über Statusseite oder Taster
 - einstellbarer Abfragetakt: 30, 60, 120 oder 300 Sekunden
 
@@ -22,7 +24,7 @@ Der Lader wird nur gelesen. Einzige Ausnahme ist der Stopp-Befehl. **Starten ode
 
 ## Stand
 
-Getestet mit einem Polaron EX, Firmware 2.100. Firmware-Version 8 läuft am Gerät, der Taster ist noch nicht erprobt.
+Getestet mit einem Polaron EX, Firmware 2.100. Firmware-Version 8 läuft am Gerät. Version 11 (Kurven, Pushover direkt, Update per WLAN) und der Taster sind dort noch nicht erprobt.
 
 ## Anschluss
 
@@ -54,10 +56,31 @@ Steckerbelegung am originalen WLAN-Modul S8503, das sonst in dieser Buchse steck
 2. Boardpaket `esp8266` und Bibliothek `WiFiManager` (tzapu) installieren.
 3. Stecker am Lader ziehen und das Kabel an `D4` abziehen, dann erst USB anschließen.
 4. `firmware/polaron_d1mini/polaron_d1mini.ino` öffnen, Board **LOLIN(WEMOS) D1 R2 & mini** wählen, hochladen. Die Versionsnummer steht oben im Code und erscheint beim Kompilieren.
-5. Nur beim ersten Mal: mit dem WLAN `Polaron-Setup` verbinden (Passwort `polaron123`), eigenes WLAN (2,4 GHz) und die Adresse des n8n-Webhooks eintragen.
+5. Nur beim ersten Mal: mit dem WLAN `Polaron-Setup` verbinden (Passwort `polaron123`), eigenes WLAN (2,4 GHz) und die Pushover-Schlüssel, die Adresse des n8n-Webhooks oder beides eintragen.
 6. Danach kommt eine Testnachricht mit Version und Adresse der Statusseite.
 
-WLAN-Zugangsdaten und Webhook-Adresse liegen nur auf dem D1 Mini, nicht im Code. Sie bleiben beim Aktualisieren normalerweise erhalten.
+### Aktualisieren per WLAN (ab Version 11)
+
+1. Unter [Releases](../../releases) die neueste `polaron_d1mini_v….bin` herunterladen.
+2. Auf der Statusseite **Einstellungen → Firmware aktualisieren** öffnen, Datei auswählen, „Aktualisieren“ drücken.
+
+Während eines Vorgangs ist das Update gesperrt. Startet eine Version nicht richtig, hilft nur das Aufspielen per USB. „Flash Size“ in der Arduino IDE auf der Vorgabe `4MB (FS:2MB OTA:~1019KB)` lassen, sonst gehen die Einstellungen verloren.
+
+Die `.bin` baut GitHub selbst: bei jedem Pull Request zur Probe, nach dem Zusammenführen als Release. Dafür muss `VERSION` in der `.ino` hochgezählt sein.
+
+WLAN-Zugangsdaten, Pushover-Schlüssel und Webhook-Adresse liegen nur auf dem D1 Mini, nicht im Code. Sie bleiben beim Aktualisieren normalerweise erhalten.
+
+## Meldewege
+
+Einzutragen auf der Statusseite unter **Einstellungen**.
+
+| Eingetragen | Was passiert |
+|---|---|
+| nur Pushover | Nachrichten gehen direkt an Pushover |
+| nur n8n | Nachrichten gehen an den Webhook |
+| beides | über n8n, nach einer Minute Ausfall direkt an Pushover |
+
+**Zu beachten:** Statusseite, Stopp und Update haben kein Passwort. Jeder im selben WLAN kann sie benutzen, also nicht aus dem Internet erreichbar machen. Die Pushover-Schlüssel liegen unverschlüsselt auf dem D1 Mini, und das Zertifikat von Pushover wird nicht geprüft.
 
 ## n8n
 
@@ -101,7 +124,8 @@ Nicht gemeldet werden Vorgänge mit 0 mAh und solche, nach denen vor der nächst
 | „Der Lader antwortet nicht“ | Widerstände falsch gesteckt, `D4` und `D7` vertauscht, Stecker sitzt nicht |
 | WIFI-Meldung bleibt stehen | Stecker des D1 Mini ziehen, sonst Lader aus- und einschalten |
 | Hochladen schlägt fehl | Kabel an `D4` abziehen |
-| Statusseite lädt, aber keine Nachricht | Workflow aktiv? Webhook-Adresse prüfen, „Testnachricht senden“ |
+| Statusseite lädt, aber keine Nachricht | Meldeweg unter Einstellungen prüfen, bei n8n auch, ob der Workflow aktiv ist, „Testnachricht senden“ |
+| Update wird mit „stromlos machen“ abgelehnt | Nach dem Aufspielen per USB einmal Strom trennen |
 | „Läuft seit“ springt auf 0, obwohl der Lader an war | D1 Mini ist neu gestartet, der Grund steht daneben |
 
 **Steckbrett:** Beide Enden eines Widerstands dürfen nicht in derselben Fünferreihe stecken, sonst ist er überbrückt.
@@ -124,6 +148,7 @@ firmware/polaron_d1mini/   Firmware für den D1 Mini
 n8n/                       Workflow zum Importieren
 usb/                       Python-Skripte für den USB-Weg
 werkzeuge/                 Skripte, mit denen das Protokoll ermittelt wurde
+.github/workflows/         baut die .bin bei Pull Request und Release
 docs/                      Anschlussplan, Protokoll, WLAN-Modul
 ```
 
