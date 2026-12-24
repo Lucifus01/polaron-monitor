@@ -27,9 +27,11 @@ Der D1 Mini (ESP8266) steckt an der Buchse, die sonst das Graupner-WLAN-Modul S8
 
 Der Lader wird nur gelesen. Einzige Ausnahme ist der Stopp-Befehl. **Starten oder verstellen kann die Firmware nichts.**
 
+<img src="docs/statusseite.png" alt="Statusseite: Ausgang 1 lädt, Ausgang 2 entlädt, jeweils mit Zellspannungen und Kurven für Spannung und Strom" width="400">
+
 ## Stand
 
-Getestet mit einem Polaron EX, Firmware 2.100. Firmware-Version 8 läuft am Gerät. Version 11 (Kurven, Pushover direkt, Update per WLAN) und der Taster sind dort noch nicht erprobt.
+Getestet mit einem Polaron EX, Firmware 2.100. Firmware-Version 11 läuft am Gerät, Statusseite und Kurven funktionieren. Pushover ohne n8n, das Update per WLAN und der Taster sind dort noch nicht erprobt.
 
 ## Anschluss
 
@@ -188,7 +190,7 @@ The firmware only reads from the charger. The one exception is the stop command.
 > - Measure before connecting: about 5 V between `+5V` and `GND`, at most 3.3 V on `TX/RX`. The series resistors are required.
 > - Build and use at your own risk, without any warranty. This is a private hobby project, not affiliated with Graupner.
 
-**Status:** tested on one Polaron EX with firmware 2.100. Version 8 runs on the device. Version 11 (charts, direct Pushover, update over Wi-Fi) and the push button have not been tested on it yet.
+**Status:** tested on one Polaron EX with firmware 2.100. Version 11 runs on the device, and the web page and charts work. Direct Pushover, update over Wi-Fi and the push button have not been tested on it yet.
 
 **Getting started:** see the [wiring diagram](docs/anschluss.svg), then download the firmware from [Releases](../../releases) or build it from `firmware/polaron_d1mini`. For the first setup, join the Wi-Fi network `Polaron-Setup` (password `polaron123`). The web page, notifications and detailed documentation are in German.
 
