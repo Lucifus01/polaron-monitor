@@ -163,7 +163,8 @@ inline std::string werteText(const Werte &w, bool mitZellen = true) {
 }
 
 struct Meldung { std::string art, titel, text; int ausgang = 0; bool direkt = false;
-                 uint32_t kurve = 0; };          // kurve: Nummer der Kurve, zu der sie gehoert
+                 uint32_t kurve = 0;             // Nummer der Kurve, zu der sie gehoert
+                 std::string akku; };
 
 // Merkt sich einen Ausgang und erkennt Ladeende und Fehler
 class Ausgang {
@@ -314,7 +315,7 @@ inline std::string json(const Meldung &m) {
     return r + "\"";
   };
   return "{\"art\":" + q(m.art) + ",\"ausgang\":" + std::to_string(m.ausgang) +
-         ",\"titel\":" + q(m.titel) + ",\"text\":" + q(m.text) + "}";
+         ",\"titel\":" + q(m.titel) + ",\"text\":" + q(m.text) + (m.akku.empty() ? "" : ",\"akku\":" + q(m.akku)) + "}";
 }
 
 // Schluessel von Pushover: 30 Zeichen, nur Buchstaben und Ziffern

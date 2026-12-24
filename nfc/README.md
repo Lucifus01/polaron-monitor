@@ -1,6 +1,8 @@
 # NFC-Leser (optional)
 
-Ein Leser vom Typ PN532 soll Akkus an einem NFC-Aufkleber erkennen. **Die Firmware wertet ihn noch nicht aus.** Bisher gibt es den Anschluss und ein Testprogramm.
+Ein Leser vom Typ PN532 erkennt Akkus an einem NFC-Aufkleber. Der Name des Akkus steht dann auf der Statusseite und in der Push-Nachricht. Die Firmware unterstützt das ab Version 15 und läuft ohne Leser genauso wie bisher.
+
+Der Aufkleber dient nur zur Erkennung. Er stellt am Lader nichts ein und startet nichts. **Programm, Zellenzahl und Strom weiterhin selbst prüfen.**
 
 ## Anschluss
 
@@ -16,6 +18,17 @@ Ein Leser vom Typ PN532 soll Akkus an einem NFC-Aufkleber erkennen. **Die Firmwa
 - **Schalter auf dem Leser:** 1 = ON, 2 = OFF (I²C). Steht auf der Platine etwas anderes, gilt der Aufdruck.
 - **`VCC` nicht an `5V`:** `D1` und `D2` vertragen nur 3,3 V.
 - Die Pins sind frei, Taster und LED bleiben, wo sie sind.
+
+## Bedienung
+
+1. **Akku anlegen:** Akku auf den Leser legen, auf der Statusseite **Akkus** öffnen und einen Namen vergeben. Das geht mit bis zu 40 Akkus.
+2. **Vor jedem Laden:** Akku kurz auflegen, dann den Ausgang am Lader starten. Der Ausgang bekommt den Akku, der zuletzt vor dem Start auflag (höchstens 10 Minuten vorher).
+3. **Zwei Akkus:** Akku 1 auflegen und starten, danach Akku 2 auflegen und starten.
+4. **Vergessen oder falsch zugeordnet:** auf der Seite **Akkus** von Hand ändern, am besten bevor der Vorgang endet.
+
+- Ist eine LED angeschlossen, gibt sie beim Erkennen ein kurzes Zeichen.
+- Immer nur einen Akku in die Nähe des Lesers bringen, die Reichweite beträgt 2 bis 3 cm.
+- Nach einem Neustart des D1 Mini ist die Zuordnung eines laufenden Vorgangs weg, die Namen bleiben.
 
 ## Testen
 

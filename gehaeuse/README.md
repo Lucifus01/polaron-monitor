@@ -30,4 +30,4 @@ Alle Teile liegen bereits in Drucklage, Maße in Millimetern.
 3. LED (5 mm) in das Loch im Deckel stecken, PN532 unter den Deckel schrauben.
 4. Deckel mit den beiden Zungen einhängen und festschrauben.
 
-Der Knopf sitzt an der Seite, damit oben ein Akku zum Einlesen aufliegen kann. Die Firmware wertet den NFC-Leser noch nicht aus; das Gehäuse lässt sich auch ohne ihn verwenden.
+Der Knopf sitzt an der Seite, damit oben ein Akku zum Einlesen aufliegen kann. Das Gehäuse lässt sich auch ohne NFC-Leser verwenden.

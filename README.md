@@ -21,6 +21,7 @@ Der D1 Mini (ESP8266) steckt an der Buchse, die sonst das Graupner-WLAN-Modul S8
 - erkennt auch kurze Vorgänge, die komplett zwischen zwei Abfragen liegen
 - Statusseite mit Spannung, Strom, mAh, Dauer, Zellspannungen, Innenwiderstand und letztem Vorgang
 - Kurven für Spannung und Strom des laufenden oder letzten Vorgangs, auch beim Balancieren nach dem Ladeende, mit Markierung der Push-Nachricht (gehen beim Ausschalten verloren)
+- Akkus an einem NFC-Aufkleber erkennen, mit Name auf der Statusseite und in der Nachricht ([optional](nfc/README.md))
 - neue Firmware per WLAN aufspielen
 - Stopp und Pause über Statusseite oder Taster
 - einstellbarer Abfragetakt: 30, 60, 120 oder 300 Sekunden
@@ -31,7 +32,7 @@ Der Lader wird nur gelesen. Einzige Ausnahme ist der Stopp-Befehl. **Starten ode
 
 ## Stand
 
-Getestet mit einem Polaron EX, Firmware 2.100. Bis Firmware-Version 13 am Gerät erprobt: Statusseite, Kurven, Nachrichten über n8n, Stopp über die Statusseite und Update per WLAN. Noch nicht erprobt sind Pushover ohne n8n und der Taster.
+Getestet mit einem Polaron EX, Firmware 2.100. Bis Firmware-Version 13 am Gerät erprobt: Statusseite, Kurven, Nachrichten über n8n, Stopp über die Statusseite und Update per WLAN. Noch nicht erprobt sind Pushover ohne n8n, der Taster und die Akku-Erkennung in der Firmware.
 
 ## Anschluss
 
@@ -49,7 +50,7 @@ Getestet mit einem Polaron EX, Firmware 2.100. Bis Firmware-Version 13 am Gerät
 | Taster | zwischen `D5` und `G` |
 | LED | `D6` → 470 Ω → LED → `G` |
 
-- Optional lässt sich ein [NFC-Leser PN532](nfc/README.md) anschließen, um später Akkus zu erkennen. Die Firmware nutzt ihn noch nicht.
+- Optional: [NFC-Leser PN532](nfc/README.md) an `D1` und `D2`, um Akkus zu erkennen (ab Version 15).
 - Pinfolge laut Aufdruck auf dem S8503: `TX/RX`, `+5V`, `GND`. **Vor dem Anschließen nachmessen:** etwa 5 V zwischen Plus und Masse, höchstens 3,3 V auf der Signalleitung.
 - Die Widerstände sind nötig, weil beide Seiten über dieselbe Leitung senden. Im Original sitzen dort zweimal 330 Ω. Sind sie überbrückt oder zu klein, antwortet der Lader nicht.
 - **USB und Lader dürfen den D1 Mini nie gleichzeitig versorgen.**
@@ -101,6 +102,8 @@ Einzutragen auf der Statusseite unter **Einstellungen**.
 ```json
 {"art": "fertig", "ausgang": 1, "titel": "Ausgang 1: Laden fertig", "text": "1289 mAh in 44:46 min, 12,68 V"}
 ```
+
+Ist ein Akku zugeordnet, steht sein Name zusätzlich im Titel und im Feld `akku`.
 
 | `art` | Bedeutung |
 |---|---|
@@ -192,7 +195,7 @@ The firmware only reads from the charger. The one exception is the stop command.
 > - Measure before connecting: about 5 V between `+5V` and `GND`, at most 3.3 V on `TX/RX`. The series resistors are required.
 > - Build and use at your own risk, without any warranty. This is a private hobby project, not affiliated with Graupner.
 
-**Status:** tested on one Polaron EX with firmware 2.100. Tested on the device up to version 13: web page, charts, notifications via n8n, stop from the web page and update over Wi-Fi. Direct Pushover and the push button have not been tested yet.
+**Status:** tested on one Polaron EX with firmware 2.100. Tested on the device up to version 13: web page, charts, notifications via n8n, stop from the web page and update over Wi-Fi. Direct Pushover, the push button and battery detection via NFC in the firmware have not been tested yet.
 
 **Getting started:** see the [wiring diagram](docs/anschluss.svg), then download the firmware from [Releases](../../releases) or build it from `firmware/polaron_d1mini`. For the first setup, join the Wi-Fi network `Polaron-Setup` (password `polaron123`). The web page, notifications and detailed documentation are in German.
 
