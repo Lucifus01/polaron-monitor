@@ -37,7 +37,27 @@ Nach dem Befehl folgen Ausgang (`00` oder `01`) und der aktuelle Speicherplatz a
 
 Die Bestätigung des Laders wurde am Gerät bisher nicht erkannt. Die Firmware prüft den Erfolg deshalb am Status.
 
-Die App kennt weitere Befehle zum Schreiben und Starten. Sie werden hier bewusst nicht verwendet.
+### Speicherplatz lesen (`A0 06`)
+
+```
+0C 00 08 A0 06 00 05 01 01 …
+```
+
+Nach dem Befehl folgen Ausgang (`00` oder `01`), Speicherplatz (0 bis 19, 0 = Automatik) und zweimal `01`. Liest nur und schaltet nicht um. Die Antwort ist wie beim Status aufgebaut, mit 8 Bytes Nutzdaten: Akkutyp, Zellenzahl, Kapazität in mAh, Spannung in mV, je 16 Bit.
+
+Akkutyp: 0 NiCd, 1 NiMH, 2 LiIon, 3 LiPo, 4 LiHV, 5 LiFe, 6 Pb.
+
+### Speicherplatz wählen (`A1 00`)
+
+```
+0C 00 0E A1 00 00 05 <8 Bytes> …
+```
+
+Nach dem Befehl folgen Ausgang, **neuer** Speicherplatz und die 8 Bytes des **bisherigen** Speicherplatzes. Was der Lader mit falschen Daten macht, ist nicht bekannt. Die Firmware liest sie deshalb unmittelbar vorher und vergleicht nachher beide Plätze.
+
+Beide Befehle sind am Gerät noch nicht erprobt.
+
+Es gibt weitere Befehle zum Schreiben und Starten. Sie werden hier bewusst nicht verwendet.
 
 ## USB
 
