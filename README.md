@@ -166,7 +166,7 @@ docs/                      Anschlussplan, Protokoll, WLAN-Modul
 - [Protokoll, Status- und Fehlercodes](docs/protokoll.md)
 - [Das originale WLAN-Modul S8503](docs/wlan-modul.md)
 
-Der USB-Teil beruht auf dem Quellcode von [GNU DataExplorer](https://www.nongnu.org/dataexplorer/). Das Protokoll der Modulbuchse stammt aus eigenen Mitschnitten und der Untersuchung der nicht mehr erhältlichen Graupner-App.
+Der USB-Teil beruht auf dem Quellcode von [GNU DataExplorer](https://www.nongnu.org/dataexplorer/).
 
 ## Lizenz
 
