@@ -49,6 +49,7 @@ Getestet mit einem Polaron EX, Firmware 2.100. Bis Firmware-Version 13 am Gerät
 | Taster | zwischen `D5` und `G` |
 | LED | `D6` → 470 Ω → LED → `G` |
 
+- Optional lässt sich ein [NFC-Leser PN532](nfc/README.md) anschließen, um später Akkus zu erkennen. Die Firmware nutzt ihn noch nicht.
 - Pinfolge laut Aufdruck auf dem S8503: `TX/RX`, `+5V`, `GND`. **Vor dem Anschließen nachmessen:** etwa 5 V zwischen Plus und Masse, höchstens 3,3 V auf der Signalleitung.
 - Die Widerstände sind nötig, weil beide Seiten über dieselbe Leitung senden. Im Original sitzen dort zweimal 330 Ω. Sind sie überbrückt oder zu klein, antwortet der Lader nicht.
 - **USB und Lader dürfen den D1 Mini nie gleichzeitig versorgen.**
@@ -158,6 +159,7 @@ Antwortet der Lader über USB nicht, Kabel ab- und wieder anstecken. Nicht gleic
 firmware/polaron_d1mini/   Firmware für den D1 Mini
 n8n/                       Workflow zum Importieren
 gehaeuse/                  Gehäuse zum Drucken (STL) mit Anleitung
+nfc/                       NFC-Leser (optional): Anschluss und Testprogramm
 usb/                       Python-Skripte für den USB-Weg
 werkzeuge/                 Skripte, mit denen das Protokoll ermittelt wurde
 .github/workflows/         baut die .bin bei Pull Request und Release
