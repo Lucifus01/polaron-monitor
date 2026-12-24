@@ -1,5 +1,7 @@
 # polaron-monitor
 
+[English summary](#english-summary)
+
 Graupner Polaron EX mit einem D1 Mini überwachen: Push-Nachricht bei Ladeende und Fehlern, direkt über Pushover oder über n8n.
 
 Der D1 Mini (ESP8266) steckt an der Buchse, die sonst das Graupner-WLAN-Modul S8503 nutzt. Er fragt beide Ausgänge regelmäßig ab, zeigt sie auf einer Statusseite im Heimnetz und meldet Änderungen direkt an Pushover, an einen n8n-Webhook oder an beide. App, Cloud und das originale WLAN-Modul werden nicht gebraucht.
@@ -8,7 +10,10 @@ Der D1 Mini (ESP8266) steckt an der Buchse, die sonst das Graupner-WLAN-Modul S8
 > - Die Nachricht ersetzt keine Aufsicht. Akkus nicht unbeaufsichtigt laden.
 > - Der D1 Mini bekommt seinen Strom vom Lader. Fällt der Lader ganz aus, kommt keine Nachricht mehr.
 > - Der Stopp über Taster oder Statusseite dauert einige Sekunden und ist **kein Notausschalter**. Bei Rauch, Hitze oder einem aufgeblähten Akku den Lader sofort stromlos machen.
-> - Graupner sieht an dieser Buchse nur das eigene Modul vor. Nachbau auf eigenes Risiko.
+> - Statusseite, Stopp und Firmware-Update haben **kein Passwort**. Nur im eigenen WLAN betreiben, nie über eine Portfreigabe aus dem Internet erreichbar machen.
+> - Ein falscher Anschluss kann Lader, D1 Mini oder Akku beschädigen. Vor dem Anstecken die Spannungen nachmessen, siehe [Anschluss](#anschluss).
+> - Graupner sieht an dieser Buchse nur das eigene Modul vor. Nachbau auf eigene Gefahr, ohne Gewähr. Was das für Garantie oder Gewährleistung bedeutet, ist nicht geklärt.
+> - Privates Bastelprojekt, nicht von Graupner und nicht mit Graupner verbunden.
 
 ## Funktionen
 
@@ -162,3 +167,29 @@ docs/                      Anschlussplan, Protokoll, WLAN-Modul
 - [Das originale WLAN-Modul S8503](docs/wlan-modul.md)
 
 Der USB-Teil beruht auf dem Quellcode von [GNU DataExplorer](https://www.nongnu.org/dataexplorer/). Das Protokoll der Modulbuchse stammt aus eigenen Mitschnitten und der Untersuchung der nicht mehr erhältlichen Graupner-App.
+
+## Lizenz
+
+[GNU General Public License, Version 3](LICENSE). Der Code darf benutzt, geändert und weitergegeben werden. Wer ihn weitergibt, auch verändert, muss ihn unter derselben Lizenz und mit Quellcode weitergeben. Es gibt keine Gewährleistung.
+
+„Graupner“ und „Polaron“ sind Bezeichnungen der jeweiligen Rechteinhaber und dienen hier nur zur Beschreibung.
+
+## English summary
+
+Monitor a Graupner Polaron EX charger with a D1 Mini (ESP8266). The board plugs into the `EXT.MODULE` socket, which is meant for the original S8503 Wi-Fi module. It polls both outputs, shows them on a local web page and sends a push notification when charging ends or an error occurs, either directly via Pushover, via an n8n webhook, or both. The original module, the app and a cloud account are not needed.
+
+The firmware only reads from the charger. The one exception is the stop command. It cannot start a charge or change any settings.
+
+> **Safety**
+> - Never leave charging batteries unattended. A notification does not replace supervision.
+> - The stop function takes a few seconds and is **not an emergency stop**. In case of smoke, heat or a swollen battery, cut the power to the charger immediately.
+> - The web page, stop function and firmware update have **no password**. Use them only on your own network and never expose them to the internet.
+> - Never power the D1 Mini from USB and the charger at the same time.
+> - Measure before connecting: about 5 V between `+5V` and `GND`, at most 3.3 V on `TX/RX`. The series resistors are required.
+> - Build and use at your own risk, without any warranty. This is a private hobby project, not affiliated with Graupner.
+
+**Status:** tested on one Polaron EX with firmware 2.100. Version 8 runs on the device. Version 11 (charts, direct Pushover, update over Wi-Fi) and the push button have not been tested on it yet.
+
+**Getting started:** see the [wiring diagram](docs/anschluss.svg), then download the firmware from [Releases](../../releases) or build it from `firmware/polaron_d1mini`. For the first setup, join the Wi-Fi network `Polaron-Setup` (password `polaron123`). The web page, notifications and detailed documentation are in German.
+
+**License:** [GPL-3.0](LICENSE)
