@@ -1,12 +1,13 @@
 // ============================================================================
-//  VERSION 14  (24.12.2026)
+//  VERSION 15  (24.12.2026)
 // ============================================================================
-#define VERSION "14"
+#define VERSION "15"
 #pragma message "Polaron D1 Mini, Firmware-Version " VERSION
 
 // Graupner Polaron EX -> Pushover und/oder n8n, mit einem D1 Mini (ESP8266) an der Modulbuchse
 //
 // Aenderungen:
+//  15  NFC-Leser PN532 (freiwillig) erkennt Akkus, der Name steht auf der Seite und in der Nachricht
 //  14  Kurve laeuft beim Balancieren weiter und zeigt, wann die Push-Nachricht kam
 //  13  Stopp-Knopf ist gesperrt, solange der Stopp laeuft. Statusseite heisst Polaron-Monitor
 //  12  Ladeende wird nur noch einmal gemeldet, auch wenn der Lader danach noch balanciert
@@ -26,6 +27,7 @@
 //             Polaron GND -> G,  +5V -> 5V
 //             Taster (optional) zwischen D5 und G
 //             LED (optional) von D6 ueber 470 Ohm nach G, leuchtet bei Pause
+//             NFC-Leser PN532 (optional): VCC -> 3V3, GND -> G, SDA -> D2, SCL -> D1
 //
 // Taster:     kurz = Pause an/aus,  3 Sekunden halten = beide Ausgaenge stoppen
 // Der Lader wird nur gelesen. Einzige Ausnahme ist der Stopp-Befehl: Er bestaetigt
@@ -50,6 +52,7 @@
 #include <memory>
 #include <time.h>
 #include "polaron.h"
+#include "nfc.h"
 #include "seite.h"
 
 static const char WEBHOOK_VORGABE[] = "";      // Adresse kommt in die Einstellungen, nicht hierher
@@ -70,6 +73,15 @@ Ausgang ausgang1(1), ausgang2(2);
 Werte werte1, werte2;
 Verlauf verlauf1, verlauf2;                    // Kurven, gehen beim Ausschalten verloren
 std::deque<Meldung> offen;
+
+NfcLeser leser;
+Auflagen auflagen;                             // zuletzt aufgelegte Akkus
+char akkuUid[2][UID_LAENGE] = {"", ""};        // Akku je Ausgang, leer = unbekannt
+String akkuName[2], aufgelegtName;
+bool akkusDa = false;                          // mindestens ein Akku gespeichert
+uint32_t gelesenUm = 0;                        // fuer das kurze Zeichen der LED
+static const char AKKUS[] = "/akkus.txt";      // je Zeile: Nummer;Name
+static const int AKKUS_MAX = 40;
 String webhook = WEBHOOK_VORGABE, letzteMeldung = "noch keine";
 String poToken, poUser, pushoverFehler;        // Pushover: API-Token, User Key, Ablehnung
 uint32_t n8nFehltSeit = 0;                     // 0 = n8n antwortet
@@ -91,7 +103,99 @@ uint8_t puffer[700];
 size_t fuell = 0;
 uint32_t letzterBlock = 0, letzteAbfrage = 0, antwortUm = 0, abfrageUm = 0, sendeUm = 0;
 
-void merke(Meldung m) {
+// Name eines gespeicherten Akkus, leer = unbekannt
+String gespeicherterName(const char *uid) {
+  File f = LittleFS.open(AKKUS, "r");
+  if (!f) return "";
+  while (f.available()) {
+    String z = f.readStringUntil('\n');
+    int p = z.indexOf(';');
+    if (p > 0 && z.substring(0, p) == uid) return z.substring(p + 1);
+  }
+  return "";
+}
+
+String anzeigeName(const char *uid) {
+  if (!uid[0]) return "";
+  String n = gespeicherterName(uid);
+  if (n.length()) return n;
+  return String("Akku ohne Namen (") + (uid + strlen(uid) - 4) + ")";
+}
+
+void setzeAkku(int i, const char *uid) {
+  strncpy(akkuUid[i], uid, UID_LAENGE - 1);
+  akkuUid[i][UID_LAENGE - 1] = 0;
+  akkuName[i] = anzeigeName(akkuUid[i]);
+}
+
+// Name leer = Akku loeschen. Erst eine neue Datei schreiben, dann tauschen.
+bool speichereAkku(const String &uid, const String &name) {
+  int anzahl = 0;
+  bool ok = true;
+  File neu = LittleFS.open("/akkus.neu", "w");
+  if (!neu) return false;
+  if (File f = LittleFS.open(AKKUS, "r")) {
+    while (f.available()) {
+      String z = f.readStringUntil('\n');
+      if (z.indexOf(';') <= 0 || z.startsWith((uid + ";").c_str())) continue;
+      neu.print(z + "\n");
+      anzahl++;
+    }
+    f.close();
+  }
+  if (name.length()) {
+    if (anzahl >= AKKUS_MAX) ok = false;
+    else {
+      neu.print(uid + ";" + name + "\n");
+      anzahl++;
+    }
+  }
+  neu.close();
+  if (ok) ok = LittleFS.rename("/akkus.neu", AKKUS);
+  if (ok) akkusDa = anzahl > 0;
+  for (int i = 0; i < 2; i++) akkuName[i] = anzeigeName(akkuUid[i]);
+  aufgelegtName = anzeigeName(auflagen.letzte());
+  return ok;
+}
+
+bool nfcGenutzt() { return leser.jemals || akkusDa; }
+
+void nfc() {
+  char uid[UID_LAENGE];
+  if (!leser.lauf(millis(), uid)) return;
+  if (auflagen.gesehen(uid, millis() / 1000)) {
+    aufgelegtName = anzeigeName(uid);
+    gelesenUm = max((uint32_t)millis(), (uint32_t)1);
+  }
+}
+
+bool arbeitet(int status) { return status != 0 && status != 5 && status != 6; }
+
+// Hat ein neuer Vorgang begonnen, bekommt er den zuletzt aufgelegten Akku
+void ordneZu(const uint32_t *vorher, bool erste) {
+  const Werte *w[] = {&werte1, &werte2};
+  const Verlauf *v[] = {&verlauf1, &verlauf2};
+  bool neu[2];
+  long dauer[2];
+  for (int i = 0; i < 2; i++) {
+    neu[i] = v[i]->nummer() != vorher[i];
+    dauer[i] = w[i]->minuten * 60L + w[i]->sekunden;
+    if (!neu[i]) continue;
+    setzeAkku(i, "");
+    if (erste && !arbeitet(w[i]->status)) neu[i] = false;   // alter Vorgang von vor dem Einschalten
+  }
+  int zuerst = dauer[1] > dauer[0] ? 1 : 0;    // laenger laufend = zuerst gestartet
+  for (int k = 0; k < 2; k++) {
+    int i = k ? 1 - zuerst : zuerst, j = 1 - i;
+    if (neu[i]) setzeAkku(i, auflagen.nimm(millis() / 1000 - dauer[i], arbeitet(w[j]->status) ? akkuUid[j] : ""));
+  }
+}
+
+void merke(Meldung m, bool mitAkku = true) {
+  if (mitAkku && (m.ausgang == 1 || m.ausgang == 2) && akkuName[m.ausgang - 1].length()) {
+    m.akku = akkuName[m.ausgang - 1].c_str();
+    m.titel += ", " + m.akku;
+  }
   if (m.ausgang == 1 || m.ausgang == 2) m.kurve = (m.ausgang == 1 ? verlauf1 : verlauf2).nummer();
   if (offen.size() < 10) offen.push_back(m);
   if (m.ausgang != 1 && m.ausgang != 2) return;
@@ -162,7 +266,9 @@ void taster() {
   }
   // Dauerlicht = Pause, schnelles Blinken = Stopp laeuft
   bool stopp = stoppWunsch[0] || stoppWunsch[1];
-  digitalWrite(LED_PAUSE, stopp ? (jetzt / 100) % 2 : pausiert);
+  bool an = stopp ? (jetzt / 100) % 2 : pausiert;
+  if (gelesenUm && jetzt - gelesenUm < 400) an = !pausiert;   // Akku erkannt: kurzes Zeichen
+  digitalWrite(LED_PAUSE, an);
 }
 
 void verarbeite(const uint8_t *n) {
@@ -174,8 +280,10 @@ void verarbeite(const uint8_t *n) {
   fehlversuche = 0;
   werte1 = liesAusgang(n, 1);
   werte2 = liesAusgang(n, 2);
+  const uint32_t kurven[] = {verlauf1.nummer(), verlauf2.nummer()};
   verlauf1.nimm(werte1, millis() / 1000);
   verlauf2.nimm(werte2, millis() / 1000);
+  ordneZu(kurven, neu);
   neu = neu || werte1.status != alt1 || werte2.status != alt2;
   naechste = millis() + (neu ? 0 : intervall * 1000UL);   // neuen Status gleich nochmal pruefen
   if (werte1.status != 5 && !stoppWunsch[0]) stoppVersuche[0] = 0;
@@ -194,8 +302,9 @@ void verarbeite(const uint8_t *n) {
     }
   }
   Meldung m;
-  if (ausgang1.pruefe(werte1, m)) merke(m);
-  if (ausgang2.pruefe(werte2, m)) merke(m);
+  // Fehler gleich beim Start: Der Akku gehoert noch zum vorigen Vorgang, also weglassen
+  if (ausgang1.pruefe(werte1, m)) merke(m, werte1.status != 6 || arbeitet(alt1));
+  if (ausgang2.pruefe(werte2, m)) merke(m, werte2.status != 6 || arbeitet(alt2));
 }
 
 // Ist die naechste Abfrage dran?
@@ -423,7 +532,13 @@ void inhalt() {
     if (balanciert(w)) s += ", balanciert noch";
     String t = F("<h2>Ausgang ");
     t += String(nr);
-    t += F("</h2><p><b>");
+    t += F("</h2>");
+    if (w.status && nfcGenutzt()) {
+      t += F("<p>Akku: ");
+      t += akkuName[nr - 1].length() ? "<b>" + html(akkuName[nr - 1]) + "</b>" : String("nicht zugeordnet");
+      t += F(" <a href=/akkus>&auml;ndern</a></p>");
+    }
+    t += F("<p><b>");
     t += html(s.c_str());
     t += F("</b><br>");
     if (w.status) {
@@ -470,7 +585,17 @@ void inhalt() {
     return t;
   };
   String s;
-  s.reserve(4500);
+  s.reserve(4800);
+  const char *wartend = auflagen.wartet(millis() / 1000);
+  bool laeuft = (arbeitet(werte1.status) && !strcmp(wartend, akkuUid[0])) ||
+                (arbeitet(werte2.status) && !strcmp(wartend, akkuUid[1]));   // liegt noch auf dem Leser
+  if (wartend[0] && !laeuft) {
+    s += F("<p>Aufgelegt: <b>");
+    s += html(aufgelegtName);
+    s += F("</b>. Gilt f&uuml;r den Ausgang, der als N&auml;chstes startet.");
+    if (aufgelegtName.startsWith("Akku ohne Namen")) s += F(" <a href=/akkus>Namen vergeben</a>");
+    s += F("</p>");
+  }
   if (habeDaten) {
     s += block(1, werte1, verlauf1);
     s += block(2, werte2, verlauf2);
@@ -520,7 +645,17 @@ void inhalt() {
   s += html(ESP.getResetReason());
   s += F(", frei: ");
   s += String(ESP.getFreeHeap());
-  s += F(" Byte</p><form method=post action=/test>"
+  s += F(" Byte");
+  if (nfcGenutzt()) {
+    s += leser.bereit ? F("<br>NFC-Leser: bereit") : F("<br>NFC-Leser: antwortet nicht");
+    if (leser.neustarts) {
+      s += F(", Neustarts: ");
+      s += String(leser.neustarts);
+    }
+  }
+  s += F("</p>");
+  if (nfcGenutzt()) s += F("<form action=/akkus><button>Akkus</button></form>");
+  s += F("<form method=post action=/test>"
        "<button>Testnachricht senden</button></form>"
        "<form action=/einstellungen><button>Einstellungen</button></form><!--ende-->");
   web.send(200, "text/html; charset=utf-8", s);
@@ -572,6 +707,123 @@ void einstellungen(const String &hinweis) {
          "<h2>WLAN</h2><form method=post action=/neu onsubmit=\"return confirm('WLAN-Zugang wirklich l&ouml;schen?')\">"
          "<button>WLAN neu einrichten</button></form><p><a href=/>Zur&uuml;ck zur Statusseite</a></p></html>");
   web.send(200, "text/html; charset=utf-8", s);
+}
+
+// Akkus benennen und zuordnen. Wird in Stuecken gesendet, damit der Speicher reicht.
+void akkuSeite(const String &hinweis) {
+  web.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  web.send(200, "text/html; charset=utf-8", "");
+  String s;
+  s.reserve(1800);
+  s += F("<!DOCTYPE html><html lang=de><meta charset=utf-8>"
+         "<meta name=viewport content=\"width=device-width\"><title>Polaron-Monitor: Akkus</title>"
+         "<style>:root{color-scheme:light dark}body{font:17px sans-serif;max-width:32em;margin:2em auto;"
+         "padding:0 1em}input,select{font:inherit;padding:.4em;max-width:100%;box-sizing:border-box}"
+         "button{font:inherit;padding:.5em 1em;margin:.3em 0}form{margin:.6em 0}small{opacity:.7}</style>"
+         "<h1>Akkus</h1>");
+  if (hinweis.length()) {
+    s += F("<p><b>");
+    s += html(hinweis);
+    s += F("</b></p>");
+  }
+  const char *u = auflagen.letzte();
+  s += F("<h2>Zuletzt aufgelegt</h2>");
+  if (u[0]) {
+    s += F("<form method=post action=/akku><p>Nummer ");
+    s += u;
+    s += F("</p><input type=hidden name=u value=");
+    s += u;
+    s += F("><input name=n maxlength=30 placeholder=\"Name, z. B. 3S 1800 Nr. 2\" aria-label=Name value=\"");
+    s += html(gespeicherterName(u));
+    s += F("\"> <button name=t value=n>Speichern</button></form>");
+  } else {
+    s += leser.bereit ? F("<p>Bitte einen Akku auf den Leser legen. Die Seite aktualisiert sich von selbst.</p>")
+                      : F("<p>Der NFC-Leser antwortet nicht.</p>");
+  }
+  web.sendContent(s);
+  s = F("<h2>Zuordnung</h2>");
+  for (int i = 0; i < 2; i++) {
+    s += F("<form method=post action=/akku><input type=hidden name=a value=");
+    s += String(i + 1);
+    s += F("><label>Ausgang ");
+    s += String(i + 1);
+    s += F(": <select name=u><option value=\"\">nicht zugeordnet</option>");
+    if (akkuUid[i][0] && !gespeicherterName(akkuUid[i]).length()) {
+      s += F("<option selected value=");
+      s += akkuUid[i];
+      s += ">" + html(akkuName[i]) + "</option>";
+    }
+    if (File f = LittleFS.open(AKKUS, "r")) {
+      while (f.available()) {
+        String z = f.readStringUntil('\n');
+        int p = z.indexOf(';');
+        if (p <= 0) continue;
+        String nr = z.substring(0, p);
+        s += "<option value=" + nr;
+        if (nr == akkuUid[i]) s += " selected";
+        s += ">" + html(z.substring(p + 1)) + "</option>";
+        if (s.length() > 1400) {
+          web.sendContent(s);
+          s = "";
+        }
+      }
+      f.close();
+    }
+    s += F("</select></label> <button name=t value=z>&Uuml;bernehmen</button></form>");
+  }
+  s += F("<h2>Gespeichert</h2>");
+  if (!akkusDa) s += F("<p>Noch keine Akkus.</p>");
+  if (File f = LittleFS.open(AKKUS, "r")) {
+    while (f.available()) {
+      String z = f.readStringUntil('\n');
+      int p = z.indexOf(';');
+      if (p <= 0) continue;
+      s += F("<form method=post action=/akku><input type=hidden name=u value=");
+      s += z.substring(0, p);
+      s += F("><input name=n maxlength=30 aria-label=Name value=\"");
+      s += html(z.substring(p + 1));
+      s += F("\"> <button name=t value=n>Umbenennen</button> <button name=t value=l "
+             "onclick=\"return confirm('Akku wirklich l&ouml;schen?')\">L&ouml;schen</button><br><small>");
+      s += z.substring(0, p);
+      s += F("</small></form>");
+      if (s.length() > 1200) {
+        web.sendContent(s);
+        s = "";
+      }
+    }
+    f.close();
+  }
+  // Neu laden, sobald ein anderer Akku aufliegt, aber nicht mitten in einer Eingabe
+  s += F("<p><a href=/>Zur&uuml;ck zur Statusseite</a></p><script>let t=0;document.oninput=()=>t=1;setInterval(async()=>{"
+         "try{const u=await(await fetch('/nfc',{cache:'no-store'})).text();if(!t&&u!='");
+  s += u;
+  s += F("')location='/akkus'}catch(e){}},2000)</script></html>");
+  web.sendContent(s);
+  web.sendContent("");
+}
+
+void akkuAktion() {
+  String u = web.arg("u"), n = web.arg("n"), t = web.arg("t");
+  int a = web.arg("a").toInt();
+  if (t == "z" && (a == 1 || a == 2) && (!u.length() || uidOk(u.c_str()))) {
+    setzeAkku(a - 1, u.c_str());
+    if (u.length()) auflagen.vergeben(u.c_str());
+    akkuSeite("Zuordnung für Ausgang " + String(a) + " gespeichert.");
+    return;
+  }
+  if (!uidOk(u.c_str())) {
+    akkuSeite("Ungültige Nummer.");
+    return;
+  }
+  if (t == "l") {
+    akkuSeite(speichereAkku(u, "") ? "Gelöscht." : "Löschen fehlgeschlagen.");
+    return;
+  }
+  String name;                                 // ohne Steuerzeichen, sie wuerden die Datei stoeren
+  for (size_t i = 0; i < n.length() && i < 90; i++) if ((uint8_t)n[i] >= 32) name += n[i];
+  name.trim();
+  if (!name.length()) akkuSeite("Bitte einen Namen eingeben.");
+  else akkuSeite(speichereAkku(u, name) ? "Gespeichert." : "Nicht gespeichert: höchstens 40 Akkus.");
 }
 
 void speichereEinstellungen() {
@@ -689,7 +941,12 @@ void setup() {
   Serial.swap();                         // Empfang von RX auf D7 legen
   Serial1.begin(19200);                  // Senden auf D4
 
+  leser.start();
   LittleFS.begin();
+  if (File f = LittleFS.open(AKKUS, "r")) {
+    akkusDa = f.available() > 0;
+    f.close();
+  }
   if (File f = LittleFS.open("/webhook.txt", "r")) {
     webhook = f.readString();
     f.close();
@@ -778,6 +1035,9 @@ void setup() {
     delay(500);
     ESP.restart();
   });
+  web.on("/akkus", HTTP_GET, [] { akkuSeite(""); });
+  web.on("/akku", HTTP_POST, akkuAktion);
+  web.on("/nfc", HTTP_GET, [] { web.send(200, "text/plain", auflagen.letzte()); });
   web.on("/version", HTTP_GET, version);
   web.on("/update", HTTP_GET, [] { web.send_P(200, "text/html; charset=utf-8", UPDATE_SEITE); });
   web.on("/update", HTTP_POST, updateAntwort, updateEmpfang);
@@ -791,6 +1051,7 @@ void loop() {
   if (neustartUm && (int32_t)(millis() - neustartUm) >= 0) ESP.restart();
   taster();
   lader();
+  if (!antwortUm && !stoppUm && !neustartUm) nfc();
   web.handleClient();
   MDNS.update();
   if (!antwortUm && !abfrageUm && !wartet && !stoppUm && !stoppLaeuft) melden();
