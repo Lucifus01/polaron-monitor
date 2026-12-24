@@ -162,7 +162,8 @@ inline std::string werteText(const Werte &w, bool mitZellen = true) {
   return zellen.empty() ? t : t + "\nZellen: " + zellen + " V";
 }
 
-struct Meldung { std::string art, titel, text; int ausgang = 0; bool direkt = false; };
+struct Meldung { std::string art, titel, text; int ausgang = 0; bool direkt = false;
+                 uint32_t kurve = 0; };          // kurve: Nummer der Kurve, zu der sie gehoert
 
 // Merkt sich einen Ausgang und erkennt Ladeende und Fehler
 class Ausgang {
@@ -247,17 +248,32 @@ class Verlauf {
       }
       punkt(w, jetzt - start_, false);
     } else if (lief_) {
-      if (w.status == 5) punkt(w, jetzt - start_, true);
+      nach_ = w.status == 5;
+      if (nach_) punkt(w, jetzt - start_, true);
     } else if (w.mAh > 0 && (dauer != dauer_ || w.mAh < letzte.mAh)) {
       leeren();                                     // Vorgang zwischen zwei Abfragen
     } else if (w.status == 0) {
+      nach_ = false;
       return;                                       // nichts los, letzten Vorgang behalten
+    } else if (nach_ && n_ && balanciert(w)) {
+      punkt(w, jetzt - start_, false);              // fertig, aber der Lader arbeitet noch
     }
     lief_ = aktiv;
     dauer_ = dauer;
     letzte = w;
     habe = true;
   }
+
+  // Nachricht zugestellt: Zeitpunkt in der Kurve merken, falls es noch dieselbe ist
+  void gemeldet(uint32_t nummer, int32_t jetzt) {
+    if (nummer != nummer_ || !n_ || marken == MARKEN) return;
+    marke[marken++] = jetzt - start_;
+    stand_++;
+  }
+  static const int MARKEN = 3;
+  int32_t marke[MARKEN];
+  int marken = 0;
+  uint32_t nummer() const { return nummer_; }
 
   int anzahl() const { return n_; }
   uint32_t stand() const { return stand_; }          // aendert sich mit jeder Aenderung
@@ -267,7 +283,7 @@ class Verlauf {
   bool habe = false;
 
  private:
-  void leeren() { n_ = 0; abstand_ = 5; stand_++; }
+  void leeren() { nach_ = false; n_ = marken = 0; nummer_++; abstand_ = 5; stand_++; }
   void punkt(const Werte &w, int32_t s, bool schluss) {
     if (n_ && s - p_[n_ - 1].s < abstand_) {
       if (!schluss) return;
@@ -284,8 +300,8 @@ class Verlauf {
   Punkt p_[MAX];
   int n_ = 0;
   int32_t start_ = 0, abstand_ = 5, dauer_ = -1;
-  uint32_t stand_ = 0;
-  bool lief_ = false;
+  uint32_t stand_ = 0, nummer_ = 0;
+  bool lief_ = false, nach_ = false;                // nach_: Kurve laeuft nach dem Ende weiter
 };
 
 inline std::string json(const Meldung &m) {

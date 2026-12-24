@@ -1,12 +1,13 @@
 // ============================================================================
-//  VERSION 13  (24.12.2026)
+//  VERSION 14  (24.12.2026)
 // ============================================================================
-#define VERSION "13"
+#define VERSION "14"
 #pragma message "Polaron D1 Mini, Firmware-Version " VERSION
 
 // Graupner Polaron EX -> Pushover und/oder n8n, mit einem D1 Mini (ESP8266) an der Modulbuchse
 //
 // Aenderungen:
+//  14  Kurve laeuft beim Balancieren weiter und zeigt, wann die Push-Nachricht kam
 //  13  Stopp-Knopf ist gesperrt, solange der Stopp laeuft. Statusseite heisst Polaron-Monitor
 //  12  Ladeende wird nur noch einmal gemeldet, auch wenn der Lader danach noch balanciert
 //  11  Neue Firmware laesst sich per WLAN aufspielen (Einstellungen -> Firmware aktualisieren)
@@ -90,7 +91,8 @@ uint8_t puffer[700];
 size_t fuell = 0;
 uint32_t letzterBlock = 0, letzteAbfrage = 0, antwortUm = 0, abfrageUm = 0, sendeUm = 0;
 
-void merke(const Meldung &m) {
+void merke(Meldung m) {
+  if (m.ausgang == 1 || m.ausgang == 2) m.kurve = (m.ausgang == 1 ? verlauf1 : verlauf2).nummer();
   if (offen.size() < 10) offen.push_back(m);
   if (m.ausgang != 1 && m.ausgang != 2) return;
   String t = m.titel.c_str();
@@ -312,6 +314,13 @@ int sendePushover(const Meldung &m) {
   return code;
 }
 
+// Zugestellte Nachricht aus der Liste nehmen und in der Kurve eintragen
+void zugestellt(const Meldung &m) {
+  if (m.ausgang == 1 || m.ausgang == 2)
+    (m.ausgang == 1 ? verlauf1 : verlauf2).gemeldet(m.kurve, millis() / 1000);
+  offen.pop_front();
+}
+
 bool pushoverBereit() {
   return poToken.length() && poUser.length() && !pushoverFehler.length();
 }
@@ -334,7 +343,7 @@ void melden() {
     if (code >= 200 && code < 300) {
       n8nFehltSeit = 0;
       letzteMeldung = name + " (über n8n zugestellt)";
-      offen.pop_front();
+      zugestellt(m);
       return;
     }
     if (!n8nFehltSeit) n8nFehltSeit = max((uint32_t)millis(), (uint32_t)1);
@@ -347,7 +356,7 @@ void melden() {
   int code = sendePushover(m);
   if (code >= 200 && code < 300) {
     letzteMeldung = name + " (direkt über Pushover zugestellt)";
-    offen.pop_front();
+    zugestellt(m);
     return;
   }
   sendeUm = millis() + 10000;
@@ -381,7 +390,7 @@ String liste(const int *w) {
   return t;
 }
 
-// Punkte einer Kurve: [Sekunden, mV, mA]
+// Punkte einer Kurve als p: [Sekunden, mV, mA], zugestellte Nachrichten als m: Sekunden
 void kurve() {
   const Verlauf &v = web.arg("a").toInt() == 2 ? verlauf2 : verlauf1;
   String s;
@@ -395,6 +404,11 @@ void kurve() {
     s += ",";
     s += String((int)v[i].mA);
     s += "]";
+  }
+  s += F("],\"m\":[");
+  for (int i = 0; i < v.marken; i++) {
+    if (i) s += ",";
+    s += String((long)v.marke[i]);
   }
   s += F("]}");
   web.send(200, "application/json", s);

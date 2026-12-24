@@ -43,8 +43,8 @@ function zellen(d){
 }
 
 function stufe(x){const p=10**Math.floor(Math.log10(x)),m=x/p;return(m<=1?1:m<=2?2:m<=5?5:10)*p}
-function zeichne(k,p){
-  const B=Math.max(260,k.clientWidth||320),L=46,R=8,H=110,T=38,G=30,tmax=p[p.length-1][0],t0=p[0][0];
+function zeichne(k,p,marken){
+  const B=Math.max(260,k.clientWidth||320),L=46,R=8,H=110,T=38,G=30,tmax=Math.max(p[p.length-1][0],...marken),t0=p[0][0];
   const x=t=>L+(t-t0)/Math.max(1,tmax-t0)*(B-L-R),hoch=2*(H+T)+G;
   let s='',punkte=[];
   [['Spannung in V',1],['Strom in A',2]].forEach(([name,c],n)=>{
@@ -62,6 +62,9 @@ function zeichne(k,p){
       p.map((q,m)=>x(q[0]).toFixed(1)+' '+y(w[m]).toFixed(1)).join('L')+'"/>';
     punkte.push(m=>y(w[m]));
   });
+  marken.forEach(m=>{const X=x(m);
+    s+='<path stroke="var(--t)" stroke-dasharray="4 3" d="M'+X+' '+T+'V'+(T+H)+'M'+X+' '+(H+2*T)+'V'+(hoch-G)+'"/>'+
+      '<text x='+X+' y='+(T-3)+' text-anchor='+(X>B-60?'end':X<L+40?'start':'middle')+' style="fill:var(--t)">Push '+zeit(m)+'</text>'});
   const min=(tmax-t0)/60,ts=Math.max(1,stufe(min/4));
   for(let m=Math.ceil(t0/60/ts)*ts;m*60<=tmax;m+=ts){
     const X=x(m*60);s+='<text x='+X+' y='+(hoch-12)+' text-anchor='+(X>B-30?'end':'middle')+'>'+m+'</text>'}
@@ -108,10 +111,10 @@ async function lade(){
     f.textContent='Keine Verbindung zum D1 Mini seit '+Math.round((Date.now()-ok)/1000)+' Sekunden. Die Anzeige ist veraltet.';
   }
   for(const [a,n,k] of neu)try{
-    const p=JSON.parse(await hole('/kurve?a='+a)).p;
+    const {p,m}=JSON.parse(await hole('/kurve?a='+a));
     if(p.length>1){
       const auf=k.el.querySelector('details[open]');
-      zeichne(k.el,p);k.n=n;
+      zeichne(k.el,p,m);k.n=n;
       if(auf)k.el.querySelector('details').open=true;
     }
   }catch(e){}
