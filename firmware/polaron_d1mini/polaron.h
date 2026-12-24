@@ -247,11 +247,15 @@ class Verlauf {
       }
       punkt(w, jetzt - start_, false);
     } else if (lief_) {
-      if (w.status == 5) punkt(w, jetzt - start_, true);
+      nach_ = w.status == 5;
+      if (nach_) punkt(w, jetzt - start_, true);
     } else if (w.mAh > 0 && (dauer != dauer_ || w.mAh < letzte.mAh)) {
       leeren();                                     // Vorgang zwischen zwei Abfragen
     } else if (w.status == 0) {
+      nach_ = false;
       return;                                       // nichts los, letzten Vorgang behalten
+    } else if (nach_ && n_ && balanciert(w)) {
+      punkt(w, jetzt - start_, false);              // fertig, aber der Lader arbeitet noch
     }
     lief_ = aktiv;
     dauer_ = dauer;
@@ -267,7 +271,7 @@ class Verlauf {
   bool habe = false;
 
  private:
-  void leeren() { n_ = 0; abstand_ = 5; stand_++; }
+  void leeren() { nach_ = false; n_ = 0; abstand_ = 5; stand_++; }
   void punkt(const Werte &w, int32_t s, bool schluss) {
     if (n_ && s - p_[n_ - 1].s < abstand_) {
       if (!schluss) return;
@@ -285,7 +289,7 @@ class Verlauf {
   int n_ = 0;
   int32_t start_ = 0, abstand_ = 5, dauer_ = -1;
   uint32_t stand_ = 0;
-  bool lief_ = false;
+  bool lief_ = false, nach_ = false;                // nach_: Kurve laeuft nach dem Ende weiter
 };
 
 inline std::string json(const Meldung &m) {

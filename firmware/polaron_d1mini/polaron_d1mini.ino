@@ -1,12 +1,13 @@
 // ============================================================================
-//  VERSION 13  (24.12.2026)
+//  VERSION 14  (24.12.2026)
 // ============================================================================
-#define VERSION "13"
+#define VERSION "14"
 #pragma message "Polaron D1 Mini, Firmware-Version " VERSION
 
 // Graupner Polaron EX -> Pushover und/oder n8n, mit einem D1 Mini (ESP8266) an der Modulbuchse
 //
 // Aenderungen:
+//  14  Kurve laeuft nach dem Ladeende weiter, solange der Lader noch balanciert
 //  13  Stopp-Knopf ist gesperrt, solange der Stopp laeuft. Statusseite heisst Polaron-Monitor
 //  12  Ladeende wird nur noch einmal gemeldet, auch wenn der Lader danach noch balanciert
 //  11  Neue Firmware laesst sich per WLAN aufspielen (Einstellungen -> Firmware aktualisieren)
