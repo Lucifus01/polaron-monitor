@@ -34,7 +34,7 @@ Zwei Befehle verändern etwas am Lader: Stoppen und das Wählen eines Speicherpl
 
 ## Stand
 
-Getestet mit einem Polaron EX, Firmware 2.100. Bis Firmware-Version 15 am Gerät erprobt: Statusseite, Kurven, Nachrichten über n8n, Stopp über die Statusseite, Update per WLAN und Akku-Erkennung. **Noch nicht erprobt** sind Pushover ohne n8n, der Taster die Speicherplätze (Version 16) und der Austausch mit einem Server (Version 17).
+Getestet mit einem Polaron EX, Firmware 2.100. Bis Firmware-Version 15 am Gerät erprobt: Statusseite, Kurven, Nachrichten über n8n, Stopp über die Statusseite, Update per WLAN und Akku-Erkennung. **Noch nicht erprobt** sind Pushover ohne n8n, der Taster, die Speicherplätze (Version 16) und der Austausch mit einem Server (Version 17).
 
 ## Anschluss
 
