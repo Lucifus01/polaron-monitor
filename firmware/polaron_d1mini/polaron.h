@@ -189,8 +189,11 @@ class Ausgang {
     // ist zwischen zwei Abfragen ein kompletter Vorgang gelaufen.
     long spur = (w.minuten * 60L + w.sekunden) * 40000L + w.mAh;
     bool neueWerte = w.mAh > 0 && spur != spur_;   // beim Start loescht er sie schrittweise
+    // Beim Balancieren nach dem Ende steigen die mAh weiter, die Dauer bleibt stehen.
+    // Das ist noch derselbe Vorgang.
+    bool neuerVorgang = neueWerte && (spur / 40000L != spur_ / 40000L || spur < spur_);
     spur_ = spur;
-    if (aktiv_ < 0 && ((w.status == 5 && (davor == 0 || (davor == 5 && neueWerte))) ||
+    if (aktiv_ < 0 && ((w.status == 5 && (davor == 0 || (davor == 5 && neuerVorgang))) ||
                        (w.status == 0 && davor == 0 && neueWerte))) {
       m = {"fertig", name() + (w.status == 5 ? "Vorgang fertig" : "Vorgang beendet"),
            werteText(w), nr_};
@@ -245,7 +248,7 @@ class Verlauf {
       punkt(w, jetzt - start_, false);
     } else if (lief_) {
       if (w.status == 5) punkt(w, jetzt - start_, true);
-    } else if (w.mAh > 0 && (dauer != dauer_ || w.mAh != letzte.mAh)) {
+    } else if (w.mAh > 0 && (dauer != dauer_ || w.mAh < letzte.mAh)) {
       leeren();                                     // Vorgang zwischen zwei Abfragen
     } else if (w.status == 0) {
       return;                                       // nichts los, letzten Vorgang behalten
