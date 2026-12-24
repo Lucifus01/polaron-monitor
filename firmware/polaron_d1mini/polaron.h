@@ -164,7 +164,8 @@ inline std::string werteText(const Werte &w, bool mitZellen = true) {
 
 struct Meldung { std::string art, titel, text; int ausgang = 0; bool direkt = false;
                  uint32_t kurve = 0;             // Nummer der Kurve, zu der sie gehoert
-                 std::string akku; };
+                 std::string akku;
+                 int vorgang = 0; };             // Status waehrend des Vorgangs, 0 = unbekannt
 
 // Merkt sich einen Ausgang und erkennt Ladeende und Fehler
 class Ausgang {
@@ -179,6 +180,7 @@ class Ausgang {
       if (w.code == fehler_) return false;
       m = {"fehler", name() + "FEHLER" + (aktiv_ >= 0 ? " beim " + statusText(aktiv_) : ""),
            fehlerText(w.code) + " (Code " + std::to_string(w.code) + ")\n" + werteText(w), nr_};
+      m.vorgang = aktiv_ > 0 ? aktiv_ : 0;
       fehler_ = w.code;
       aktiv_ = -1;
       return true;
@@ -207,9 +209,11 @@ class Ausgang {
     }
     if (aktiv_ < 0) return false;
     std::string vorgang = statusText(aktiv_);
+    int art = aktiv_;
     aktiv_ = -1;
     if (w.status == 5) m = {"fertig", name() + vorgang + " fertig", werteText(w), nr_};
     else m = {"beendet", name() + vorgang + " beendet", werteText(w), nr_};
+    m.vorgang = art;
     return true;
   }
 
@@ -219,6 +223,7 @@ class Ausgang {
     if (melden)
       m = {"verbindung", name() + "Verbindung verloren",
            "Der Lader antwortet beim " + statusText(aktiv_) + " nicht mehr.", nr_};
+    if (melden) m.vorgang = aktiv_;
     aktiv_ = vorher_ = stand_ = -1;
     return melden;
   }
@@ -275,6 +280,7 @@ class Verlauf {
   int32_t marke[MARKEN];
   int marken = 0;
   uint32_t nummer() const { return nummer_; }
+  int32_t beginn() const { return start_; }         // gilt nur, wenn es Punkte gibt
 
   int anzahl() const { return n_; }
   uint32_t stand() const { return stand_; }          // aendert sich mit jeder Aenderung
