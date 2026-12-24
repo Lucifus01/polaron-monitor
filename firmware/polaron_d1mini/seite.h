@@ -5,7 +5,7 @@
 // ersetzt ihn nur, wenn er vollstaendig angekommen ist. Kurven kommen von /kurve und
 // werden nur bei neuen Messpunkten geladen. Gezeichnet wird alles im Browser.
 static const char SEITE[] PROGMEM = R"=====(<!DOCTYPE html><html lang=de><meta charset=utf-8>
-<meta name=viewport content="width=device-width"><title>Polaron</title>
+<meta name=viewport content="width=device-width"><title>Polaron-Monitor</title>
 <style>
 :root{color-scheme:light dark;--bg:#fff;--t:#191919;--g:#666;--l:#e7e7e7;--b:#c2c2c2;--s:#257de0;--e:#b00}
 @media(prefers-color-scheme:dark){:root{--bg:#191919;--t:#efefef;--g:#9c9c9c;--l:#303030;--b:#474747;--s:#338ced;--e:#ff8a80}}
@@ -20,7 +20,7 @@ button{font:inherit;padding:.5em 1em;margin:.3em 0}
 svg{display:block;width:100%;touch-action:pan-y}svg text{fill:var(--g);font-size:12px}
 .k table{font-size:14px;border-spacing:1em 0;text-align:right}.k .w{max-height:15em;overflow:auto}
 </style>
-<h1>Polaron</h1><p id=f></p><div id=i>Lade ...</div>
+<h1>Polaron-Monitor</h1><p id=f></p><div id=i>Lade ...</div>
 <script>
 const f=document.getElementById('f'),i=document.getElementById('i'),kurven={};let ok=Date.now();
 const de=(x,n)=>x.toFixed(n).replace('.',',');
@@ -122,7 +122,7 @@ lade();
 
 // Update per WLAN. Prueft die Datei schon im Browser und wartet auf den Neustart.
 static const char UPDATE_SEITE[] PROGMEM = R"=====(<!DOCTYPE html><html lang=de><meta charset=utf-8>
-<meta name=viewport content="width=device-width"><title>Polaron: Firmware</title>
+<meta name=viewport content="width=device-width"><title>Polaron-Monitor: Firmware</title>
 <style>:root{color-scheme:light dark}body{font:17px sans-serif;max-width:32em;margin:2em auto;padding:0 1em}
 button,input{font:inherit;margin:.3em 0;max-width:100%}button{padding:.5em 1em}progress{width:100%}</style>
 <h1>Firmware aktualisieren</h1><p>Installiert: <b id=v>...</b></p>
