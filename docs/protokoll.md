@@ -70,7 +70,7 @@ Die App kennt weitere Befehle zum Schreiben und Starten. Sie werden hier bewusst
 | 42 (Ausgang 2: 99) | Innenwiderstand des Akkus in 0,1 mΩ |
 | 142 | aktueller Speicherplatz: oberes Byte Ausgang 1, unteres Byte Ausgang 2 |
 
-Dauer und mAh bleiben nach dem Ende stehen, bis ein neuer Vorgang startet. Daran erkennt die Firmware Vorgänge, die zwischen zwei Abfragen gelaufen sind. Ohne laufenden Vorgang sind Spannung und Strom nicht aussagekräftig.
+Dauer und mAh bleiben nach dem Ende stehen, bis ein neuer Vorgang startet. Ausnahme: Nach dem Lagern stiegen die mAh im Status „Fertig“ langsam weiter, bei gleicher Dauer, vermutlich durch das Balancieren. Daran, dass sich die Dauer ändert oder die mAh sinken, erkennt die Firmware Vorgänge, die zwischen zwei Abfragen gelaufen sind. Ohne laufenden Vorgang sind Spannung und Strom nicht aussagekräftig.
 
 ### Status (Wert 3)
 
@@ -87,7 +87,7 @@ Dauer und mAh bleiben nach dem Ende stehen, bis ein neuer Vorgang startet. Daran
 | 9 | Motor |
 | 11 | Zyklus |
 
-Am Gerät beobachtet wurden 0, 1, 5 und 6.
+Am Gerät beobachtet wurden 0, 1, 2, 5 und 6.
 
 ### Fertig: Grund und Balancieren (Wert 4 bei Status 5)
 
