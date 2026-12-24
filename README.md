@@ -20,7 +20,7 @@ Der D1 Mini (ESP8266) steckt an der Buchse, die sonst das Graupner-WLAN-Modul S8
 - Push-Nachricht bei Ladeende, Abbruch, Fehler (im Klartext) und Verbindungsverlust
 - erkennt auch kurze Vorgänge, die komplett zwischen zwei Abfragen liegen
 - Statusseite mit Spannung, Strom, mAh, Dauer, Zellspannungen, Innenwiderstand und letztem Vorgang
-- Kurven für Spannung und Strom des laufenden oder letzten Vorgangs, auch beim Balancieren nach dem Ladeende (gehen beim Ausschalten verloren)
+- Kurven für Spannung und Strom des laufenden oder letzten Vorgangs, auch beim Balancieren nach dem Ladeende, mit Markierung der Push-Nachricht (gehen beim Ausschalten verloren)
 - neue Firmware per WLAN aufspielen
 - Stopp und Pause über Statusseite oder Taster
 - einstellbarer Abfragetakt: 30, 60, 120 oder 300 Sekunden
