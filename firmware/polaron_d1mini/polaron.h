@@ -14,7 +14,7 @@ static const char ANTWORT[] = "OK+Get:12345678";
 static const size_t NUTZDATEN = 286;
 
 // Stopp-Befehl der App (A3 EE). Er beendet einen Vorgang oder bestaetigt "fertig".
-// Ausser diesem und der Leseabfrage schickt die Firmware keinen Befehl.
+// Lesen und Umschalten der Speicherplaetze: siehe speicher.h. Andere Befehle gibt es nicht.
 static const size_t STOPP_LAENGE = 10;
 inline void baueStopp(uint8_t *d, int ausgang, uint8_t speicher) {
   const uint8_t k[] = {0x0C, 0x00, 0x06, 0xA3, 0xEE, (uint8_t)(ausgang - 1), speicher};
@@ -44,8 +44,8 @@ inline int findeQuittung(const uint8_t *d, size_t n) {
 }
 
 // Sucht einen gueltigen Statusblock, liefert dessen Nutzdaten oder nullptr
-inline const uint8_t *findeBlock(const uint8_t *d, size_t n) {
-  const size_t len = NUTZDATEN + 6, gesamt = 1 + len + 4;
+inline const uint8_t *findeBlock(const uint8_t *d, size_t n, size_t nutzdaten = NUTZDATEN) {
+  const size_t len = nutzdaten + 6, gesamt = 1 + len + 4;
   for (size_t i = 0; i + gesamt <= n; i++) {
     if (d[i] != 0x0C || (size_t)(d[i + 1] << 8 | d[i + 2]) != len) continue;
     size_t p = i + 1 + len;

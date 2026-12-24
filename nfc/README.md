@@ -2,7 +2,7 @@
 
 Ein Leser vom Typ PN532 erkennt Akkus an einem NFC-Aufkleber. Der Name des Akkus steht dann auf der Statusseite und in der Push-Nachricht. Die Firmware unterstützt das ab Version 15 und läuft ohne Leser genauso wie bisher.
 
-Der Aufkleber dient nur zur Erkennung. Er stellt am Lader nichts ein und startet nichts. **Programm, Zellenzahl und Strom weiterhin selbst prüfen.**
+Auf Wunsch stellt die Firmware ab Version 16 beim Auflegen den [Speicherplatz](../README.md#speicherplätze-ab-version-16) des Akkus am Lader ein. Gestartet wird nie automatisch. **Akkutyp, Zellenzahl und Strom vor dem Start immer am Lader prüfen.**
 
 ## Anschluss
 

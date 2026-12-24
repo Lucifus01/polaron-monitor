@@ -22,17 +22,18 @@ Der D1 Mini (ESP8266) steckt an der Buchse, die sonst das Graupner-WLAN-Modul S8
 - Statusseite mit Spannung, Strom, mAh, Dauer, Zellspannungen, Innenwiderstand und letztem Vorgang
 - Kurven für Spannung und Strom des laufenden oder letzten Vorgangs, auch beim Balancieren nach dem Ladeende, mit Markierung der Push-Nachricht (gehen beim Ausschalten verloren)
 - Akkus an einem NFC-Aufkleber erkennen, mit Name auf der Statusseite und in der Nachricht ([optional](nfc/README.md))
+- Speicherplätze des Laders auslesen, sichern und je Akku beim Auflegen einstellen (abschaltbar)
 - neue Firmware per WLAN aufspielen
 - Stopp und Pause über Statusseite oder Taster
 - einstellbarer Abfragetakt: 30, 60, 120 oder 300 Sekunden
 
-Der Lader wird nur gelesen. Einzige Ausnahme ist der Stopp-Befehl. **Starten oder verstellen kann die Firmware nichts.**
+Zwei Befehle verändern etwas am Lader: Stoppen und das Wählen eines Speicherplatzes. Beim Auflegen geschieht das nur, wenn man es einschaltet. Ladewerte wie Strom oder Spannung ändert die Firmware nicht. **Starten kann sie nichts**, das geht nur am Lader.
 
 <img src="docs/statusseite.png" alt="Statusseite: Ausgang 1 lädt, Ausgang 2 entlädt, jeweils mit Zellspannungen und Kurven für Spannung und Strom" width="400">
 
 ## Stand
 
-Getestet mit einem Polaron EX, Firmware 2.100. Bis Firmware-Version 13 am Gerät erprobt: Statusseite, Kurven, Nachrichten über n8n, Stopp über die Statusseite und Update per WLAN. Noch nicht erprobt sind Pushover ohne n8n, der Taster und die Akku-Erkennung in der Firmware.
+Getestet mit einem Polaron EX, Firmware 2.100. Bis Firmware-Version 15 am Gerät erprobt: Statusseite, Kurven, Nachrichten über n8n, Stopp über die Statusseite, Update per WLAN und Akku-Erkennung. **Noch nicht erprobt** sind Pushover ohne n8n, der Taster und die Speicherplätze (Version 16).
 
 ## Anschluss
 
@@ -132,6 +133,21 @@ LED: Dauerlicht = Pause, schnelles Blinken = Stopp läuft.
 
 Nicht gemeldet werden Vorgänge mit 0 mAh und solche, nach denen vor der nächsten Abfrage schon der nächste gestartet wurde.
 
+## Speicherplätze (ab Version 16)
+
+Der Polaron EX hat 20 Speicherplätze je Ausgang. Auf der Statusseite unter **Speicherplätze**:
+
+1. **Auslesen:** „Alle auslesen“ drücken, dauert etwa 3 Minuten. An beiden Ausgängen darf nichts laufen. Danach die Sicherung herunterladen.
+2. **Testen, ohne angeschlossenen Akku:** unter „Von Hand einstellen“ einen Platz wählen und am Lader prüfen, ob er stimmt.
+3. **Hinterlegen:** unter **Akkus** bei jedem Akku auf „Speicherplatz“ gehen.
+4. **Einschalten:** „Beim Auflegen einstellen“ geht erst nach einem erfolgreichen Test.
+
+Das Einstellen dauert etwa 30 Sekunden. Währenddessen nichts am Lader starten. Es geschieht nur an einem Ausgang, an dem nichts läuft. Vorher und nachher werden die betroffenen Plätze gelesen und verglichen. Hat sich einer verändert, erscheint eine Warnung, und das automatische Einstellen wird abgeschaltet.
+
+> **Vor jedem Start am Lader prüfen:** Akkutyp, Zellenzahl und Strom. Ein vertauschter Aufkleber oder ein falsch hinterlegter Platz kann einen Akku in Brand setzen.
+
+Die Sicherung enthält Akkutyp, Zellenzahl und Kapazität, nicht aber Ströme, Abschaltspannungen und Zyklen. Wird ein Platz am Lader geändert, muss neu ausgelesen werden.
+
 ## Fehlersuche
 
 | Anzeichen | Mögliche Ursache |
@@ -185,7 +201,7 @@ Der USB-Teil beruht auf dem Quellcode von [GNU DataExplorer](https://www.nongnu.
 
 Monitor a Graupner Polaron EX charger with a D1 Mini (ESP8266). The board plugs into the `EXT.MODULE` socket, which is meant for the original S8503 Wi-Fi module. It polls both outputs, shows them on a local web page and sends a push notification when charging ends or an error occurs, either directly via Pushover, via an n8n webhook, or both. The original module, the app and a cloud account are not needed.
 
-The firmware only reads from the charger. The one exception is the stop command. It cannot start a charge or change any settings.
+The firmware mostly reads from the charger. Two commands change something: stop, and selecting one of the charger's memories (optional, off by default when placing a battery on the reader). It cannot start a charge and does not change charging currents or voltages.
 
 > **Safety**
 > - Never leave charging batteries unattended. A notification does not replace supervision.
@@ -195,7 +211,7 @@ The firmware only reads from the charger. The one exception is the stop command.
 > - Measure before connecting: about 5 V between `+5V` and `GND`, at most 3.3 V on `TX/RX`. The series resistors are required.
 > - Build and use at your own risk, without any warranty. This is a private hobby project, not affiliated with Graupner.
 
-**Status:** tested on one Polaron EX with firmware 2.100. Tested on the device up to version 13: web page, charts, notifications via n8n, stop from the web page and update over Wi-Fi. Direct Pushover, the push button and battery detection via NFC in the firmware have not been tested yet.
+**Status:** tested on one Polaron EX with firmware 2.100. Tested on the device up to version 15: web page, charts, notifications via n8n, stop from the web page, update over Wi-Fi and battery detection via NFC. Direct Pushover, the push button and memory selection (version 16) have not been tested yet.
 
 **Getting started:** see the [wiring diagram](docs/anschluss.svg), then download the firmware from [Releases](../../releases) or build it from `firmware/polaron_d1mini`. For the first setup, join the Wi-Fi network `Polaron-Setup` (password `polaron123`). The web page, notifications and detailed documentation are in German.
 

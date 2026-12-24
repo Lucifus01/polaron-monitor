@@ -1,12 +1,13 @@
 // ============================================================================
-//  VERSION 15  (24.12.2026)
+//  VERSION 16  (24.12.2026)
 // ============================================================================
-#define VERSION "15"
+#define VERSION "16"
 #pragma message "Polaron D1 Mini, Firmware-Version " VERSION
 
 // Graupner Polaron EX -> Pushover und/oder n8n, mit einem D1 Mini (ESP8266) an der Modulbuchse
 //
 // Aenderungen:
+//  16  Speicherplaetze des Laders lesen, je Akku hinterlegen und beim Auflegen einstellen (abschaltbar)
 //  15  NFC-Leser PN532 (freiwillig) erkennt Akkus, der Name steht auf der Seite und in der Nachricht
 //  14  Kurve laeuft beim Balancieren weiter und zeigt, wann die Push-Nachricht kam
 //  13  Stopp-Knopf ist gesperrt, solange der Stopp laeuft. Statusseite heisst Polaron-Monitor
@@ -30,8 +31,9 @@
 //             NFC-Leser PN532 (optional): VCC -> 3V3, GND -> G, SDA -> D2, SCL -> D1
 //
 // Taster:     kurz = Pause an/aus,  3 Sekunden halten = beide Ausgaenge stoppen
-// Der Lader wird nur gelesen. Einzige Ausnahme ist der Stopp-Befehl: Er bestaetigt
-// ein Ladeende, sonst bliebe der Touchscreen gesperrt, und dient als Notstopp.
+// Zwei Befehle veraendern etwas am Lader: Der Stopp-Befehl beendet einen Vorgang oder bestaetigt
+// das Ende, sonst bliebe der Touchscreen gesperrt. Er ist kein Notausschalter. Der zweite waehlt einen
+// Speicherplatz (nur an einem freien Ausgang). Starten kann die Firmware nichts.
 //
 // Meldewege (Statusseite -> Einstellungen):
 //   nur Pushover        Nachrichten gehen direkt an api.pushover.net
@@ -53,6 +55,7 @@
 #include <time.h>
 #include "polaron.h"
 #include "nfc.h"
+#include "speicher.h"
 #include "seite.h"
 
 static const char WEBHOOK_VORGABE[] = "";      // Adresse kommt in die Einstellungen, nicht hierher
@@ -82,6 +85,15 @@ bool akkusDa = false;                          // mindestens ein Akku gespeicher
 uint32_t gelesenUm = 0;                        // fuer das kurze Zeichen der LED
 static const char AKKUS[] = "/akkus.txt";      // je Zeile: Nummer;Name
 static const int AKKUS_MAX = 40;
+
+Speicher speicher;                             // Speicherplaetze des Laders
+bool speicherOk = false, automatik = false;    // Umschalten hat schon geklappt; beim Auflegen einstellen
+bool spWartet = false, spStatus = false;       // Antwort auf eine Speicherabfrage oder den Status steht aus
+uint32_t spUm = 0, spSeit = 0, eingestelltUm = 0;
+char eingestelltUid[UID_LAENGE] = "";
+int akkuPlatz[2] = {0, 0};                     // hinterlegter Speicherplatz des zugeordneten Akkus, 0 = keiner
+static const char PLAETZE[] = "/plaetze.txt";  // je Zeile: Nummer;Platz an Ausgang 1;Platz an Ausgang 2
+static const char PROFILE[] = "/profile.txt";  // je Zeile: Ausgang;Platz;Daten als Hex
 String webhook = WEBHOOK_VORGABE, letzteMeldung = "noch keine";
 String poToken, poUser, pushoverFehler;        // Pushover: API-Token, User Key, Ablehnung
 uint32_t n8nFehltSeit = 0;                     // 0 = n8n antwortet
@@ -103,9 +115,9 @@ uint8_t puffer[700];
 size_t fuell = 0;
 uint32_t letzterBlock = 0, letzteAbfrage = 0, antwortUm = 0, abfrageUm = 0, sendeUm = 0;
 
-// Name eines gespeicherten Akkus, leer = unbekannt
-String gespeicherterName(const char *uid) {
-  File f = LittleFS.open(AKKUS, "r");
+// Wert zu einer Akkunummer aus einer Datei mit Zeilen "Nummer;Wert", leer = nicht vorhanden
+String ausDatei(const char *datei, const char *uid) {
+  File f = LittleFS.open(datei, "r");
   if (!f) return "";
   while (f.available()) {
     String z = f.readStringUntil('\n');
@@ -113,6 +125,16 @@ String gespeicherterName(const char *uid) {
     if (p > 0 && z.substring(0, p) == uid) return z.substring(p + 1);
   }
   return "";
+}
+
+String gespeicherterName(const char *uid) { return ausDatei(AKKUS, uid); }
+
+void hinterlegtePlaetze(const char *uid, int *p) {
+  String z = ausDatei(PLAETZE, uid);
+  int t = z.indexOf(';');
+  p[0] = t > 0 ? z.substring(0, t).toInt() : 0;
+  p[1] = t > 0 ? z.substring(t + 1).toInt() : 0;
+  for (int i = 0; i < 2; i++) if (p[i] < 0 || p[i] >= Speicher::PLAETZE) p[i] = 0;
 }
 
 String anzeigeName(const char *uid) {
@@ -126,15 +148,18 @@ void setzeAkku(int i, const char *uid) {
   strncpy(akkuUid[i], uid, UID_LAENGE - 1);
   akkuUid[i][UID_LAENGE - 1] = 0;
   akkuName[i] = anzeigeName(akkuUid[i]);
+  int p[2];
+  hinterlegtePlaetze(akkuUid[i], p);
+  akkuPlatz[i] = p[i];
 }
 
-// Name leer = Akku loeschen. Erst eine neue Datei schreiben, dann tauschen.
-bool speichereAkku(const String &uid, const String &name) {
-  int anzahl = 0;
+// Wert leer = Zeile loeschen. Erst eine neue Datei schreiben, dann tauschen.
+bool inDatei(const char *datei, const String &uid, const String &wert, int &anzahl) {
+  anzahl = 0;
   bool ok = true;
   File neu = LittleFS.open("/akkus.neu", "w");
   if (!neu) return false;
-  if (File f = LittleFS.open(AKKUS, "r")) {
+  if (File f = LittleFS.open(datei, "r")) {
     while (f.available()) {
       String z = f.readStringUntil('\n');
       if (z.indexOf(';') <= 0 || z.startsWith((uid + ";").c_str())) continue;
@@ -143,22 +168,53 @@ bool speichereAkku(const String &uid, const String &name) {
     }
     f.close();
   }
-  if (name.length()) {
+  if (wert.length()) {
     if (anzahl >= AKKUS_MAX) ok = false;
     else {
-      neu.print(uid + ";" + name + "\n");
+      neu.print(uid + ";" + wert + "\n");
       anzahl++;
     }
   }
   neu.close();
-  if (ok) ok = LittleFS.rename("/akkus.neu", AKKUS);
+  return ok && LittleFS.rename("/akkus.neu", datei);
+}
+
+// Name leer = Akku loeschen
+bool speichereAkku(const String &uid, const String &name) {
+  int anzahl;
+  bool ok = inDatei(AKKUS, uid, name, anzahl);
   if (ok) akkusDa = anzahl > 0;
-  for (int i = 0; i < 2; i++) akkuName[i] = anzeigeName(akkuUid[i]);
+  if (ok && !name.length()) inDatei(PLAETZE, uid, "", anzahl);
+  for (int i = 0; i < 2; i++) setzeAkku(i, String(akkuUid[i]).c_str());
   aufgelegtName = anzeigeName(auflagen.letzte());
   return ok;
 }
 
 bool nfcGenutzt() { return leser.jemals || akkusDa; }
+
+bool arbeitet(int status) { return status != 0 && status != 5 && status != 6; }
+
+// Akku aufgelegt: hinterlegten Speicherplatz an einem freien Ausgang einstellen
+void stelleEinFuer(const char *uid) {
+  int p[2];
+  hinterlegtePlaetze(uid, p);
+  if (!automatik || !speicher.gelesen || speicher.art != Speicher::NICHTS || (!p[0] && !p[1])) return;
+  if ((arbeitet(werte1.status) && !strcmp(uid, akkuUid[0])) ||
+      (arbeitet(werte2.status) && !strcmp(uid, akkuUid[1]))) return;      // laedt gerade
+  if (speicher.erfolg && eingestelltUm && !strcmp(uid, eingestelltUid) && millis() - eingestelltUm < 120000) return;
+  if (pausiert) {
+    speicher.info = "Pause ist aktiv, der Speicherplatz wurde nicht umgestellt.";
+    return;
+  }
+  const Werte *w[] = {&werte1, &werte2};
+  for (int i = 0; i < 2; i++)
+    if (p[i] && habeDaten && w[i]->status == 0 && speicher.stelleEin(i, p[i])) {
+      strcpy(eingestelltUid, uid);
+      eingestelltUm = max((uint32_t)millis(), (uint32_t)1);
+      return;
+    }
+  speicher.info = "Kein passender Ausgang frei, der Speicherplatz wurde nicht umgestellt.";
+}
 
 void nfc() {
   char uid[UID_LAENGE];
@@ -166,10 +222,9 @@ void nfc() {
   if (auflagen.gesehen(uid, millis() / 1000)) {
     aufgelegtName = anzeigeName(uid);
     gelesenUm = max((uint32_t)millis(), (uint32_t)1);
+    stelleEinFuer(uid);
   }
 }
-
-bool arbeitet(int status) { return status != 0 && status != 5 && status != 6; }
 
 // Hat ein neuer Vorgang begonnen, bekommt er den zuletzt aufgelegten Akku
 void ordneZu(const uint32_t *vorher, bool erste) {
@@ -184,6 +239,7 @@ void ordneZu(const uint32_t *vorher, bool erste) {
     setzeAkku(i, "");
     if (erste && !arbeitet(w[i]->status)) neu[i] = false;   // alter Vorgang von vor dem Einschalten
   }
+  if ((neu[0] || neu[1]) && !speicher.warnung) speicher.info = "";
   int zuerst = dauer[1] > dauer[0] ? 1 : 0;    // laenger laufend = zuerst gestartet
   for (int k = 0; k < 2; k++) {
     int i = k ? 1 - zuerst : zuerst, j = 1 - i;
@@ -227,6 +283,7 @@ void weiter() {
 }
 
 void pause() {
+  if (!speicher.abbruch("Pause gedrückt.")) return;   // Umschalten laeuft, gleich fertig
   pausiert = true;
   pauseSeit = millis();
   abfrageUm = 0;
@@ -301,6 +358,8 @@ void verarbeite(const uint8_t *n) {
       stoppInfo = "Ausgang " + String(i + 1) + " ließ sich NICHT stoppen. Bitte am Lader eingreifen!";
     }
   }
+  spStatus = false;
+  speicher.status(werte1, werte2);
   Meldung m;
   // Fehler gleich beim Start: Der Akku gehoert noch zum vorigen Vorgang, also weglassen
   if (ausgang1.pruefe(werte1, m)) merke(m, werte1.status != 6 || arbeitet(alt1));
@@ -336,6 +395,63 @@ void stoppFertig() {
   if (pausiert) pausiert = false;
 }
 
+void schreibe(const char *datei, const String &wert);
+
+void speichereProfile() {
+  File f = LittleFS.open("/profile.neu", "w");
+  if (!f) return;
+  for (int a = 0; a < 2; a++)
+    for (int p = 0; p < Speicher::PLAETZE; p++) {
+      char z[32];
+      int n = snprintf(z, sizeof z, "%d;%d;", a, p);
+      for (uint8_t b : speicher.daten[a][p]) n += snprintf(z + n, sizeof z - n, "%02X", b);
+      f.print(String(z) + "\n");
+    }
+  f.close();
+  LittleFS.rename("/profile.neu", PROFILE);
+}
+
+void ladeProfile() {
+  File f = LittleFS.open(PROFILE, "r");
+  if (!f) return;
+  int n = 0;
+  while (f.available()) {
+    String z = f.readStringUntil('\n');
+    int a, p, stelle = 0;
+    if (sscanf(z.c_str(), "%d;%d;%n", &a, &p, &stelle) < 2 || a < 0 || a > 1 || p < 0 ||
+        p >= Speicher::PLAETZE || z.length() != stelle + 2 * Speicher::LAENGE) continue;
+    for (size_t k = 0; k < Speicher::LAENGE; k++)
+      speicher.daten[a][p][k] = strtoul(z.substring(stelle + 2 * k, stelle + 2 * k + 2).c_str(), nullptr, 16);
+    n++;
+  }
+  f.close();
+  speicher.gelesen = n == 2 * Speicher::PLAETZE;
+}
+
+// Ergebnisse des Speicher-Ablaufs sichern
+void speicherPflege() {
+  if (speicher.art == Speicher::NICHTS) spWartet = false;    // abgebrochen: spaete Antwort verwerfen
+  if (speicher.neueDaten) {
+    speicher.neueDaten = false;
+    speichereProfile();
+  }
+  if (speicher.geschafft) {
+    speicher.geschafft = false;
+    if (!speicherOk) schreibe("/sp_ok.txt", "1");
+    speicherOk = true;
+  }
+  if (speicher.warnung && (automatik || speicherOk)) {   // nichts mehr von selbst umstellen
+    automatik = speicherOk = false;
+    schreibe("/auto.txt", "0");
+    schreibe("/sp_ok.txt", "0");
+  }
+}
+
+bool speicherSenden() {
+  int b = speicher.bedarf();
+  return !pausiert && !wartet && !spWartet && (b == Speicher::PROFIL || b == Speicher::BEFEHL);
+}
+
 void lader() {
   while (Serial.available()) {
     if (fuell == sizeof puffer) fuell = 0;
@@ -346,9 +462,22 @@ void lader() {
       antwortUm = millis() + 20;         // dem Lader Zeit zum Umschalten lassen
       if (stoppFuer()) stoppUm = millis() + 330;
       else if (faellig()) abfrageUm = millis() + 330;
+      else if (speicherSenden()) spUm = millis() + 330;
     } else if (fuell >= 2 && puffer[fuell - 1] == 0x06 && puffer[fuell - 2] == 0x0D) {
       if (const uint8_t *n = findeBlock(puffer, fuell)) {
         verarbeite(n);
+        fuell = 0;
+      } else if (spWartet && speicher.bedarf() == Speicher::PROFIL) {
+        if (const uint8_t *p = findeBlock(puffer, fuell, Speicher::LAENGE)) {
+          spWartet = false;
+          speicher.profil(p);
+          fuell = 0;
+        }
+      }
+    } else if (spWartet && speicher.bedarf() == Speicher::BEFEHL && puffer[fuell - 1] == 0x0D) {
+      if (int q = findeQuittung(puffer, fuell)) {
+        spWartet = false;
+        speicher.quittung(q);
         fuell = 0;
       }
     } else if (stoppLaeuft && puffer[fuell - 1] == 0x0D) {
@@ -375,7 +504,26 @@ void lader() {
     }
   }
   if (stoppLaeuft && millis() - stoppSeit > 2000) stoppFertig();
-  if (!antwortUm && !stoppUm && !stoppLaeuft && ((abfrageUm && (int32_t)(jetzt - abfrageUm) >= 0) ||
+  if (spUm && !antwortUm && (int32_t)(jetzt - spUm) >= 0) {
+    spUm = 0;
+    if (speicherSenden()) {
+      uint8_t d[Speicher::PUFFER];
+      size_t n = speicher.baue(d);
+      spWartet = true;
+      spSeit = jetzt;
+      sende(d, n);
+    }
+  }
+  if (spWartet && millis() - spSeit > 2000) {
+    spWartet = false;
+    if (speicher.bedarf() == Speicher::BEFEHL) speicher.quittung(0);
+    else speicher.keineAntwort();
+  }
+  if (speicher.bedarf() == Speicher::STATUS && !spStatus) {   // frischen Status holen
+    spStatus = true;
+    naechste = millis();
+  }
+  if (!antwortUm && !stoppUm && !stoppLaeuft && !spUm && !spWartet && ((abfrageUm && (int32_t)(jetzt - abfrageUm) >= 0) ||
                      (faellig() && (int32_t)(jetzt - naechste) > 8000 && jetzt - letzteAbfrage > 8000))) {
     abfrageUm = 0;
     letzteAbfrage = jetzt;
@@ -386,6 +534,7 @@ void lader() {
     wartet = false;
     if (++fehlversuche == FEHLVERSUCHE) {
       habeDaten = false;
+      speicher.abbruch("Der Lader antwortet nicht.");
       Meldung m;
       if (ausgang1.verloren(m)) merke(m);
       if (ausgang2.verloren(m)) merke(m);
@@ -538,6 +687,16 @@ void inhalt() {
       t += akkuName[nr - 1].length() ? "<b>" + html(akkuName[nr - 1]) + "</b>" : String("nicht zugeordnet");
       t += F(" <a href=/akkus>&auml;ndern</a></p>");
     }
+    if (speicher.gelesen && w.speicher < Speicher::PLAETZE) {
+      t += F("<p><small>");
+      t += html(speicher.text(nr - 1, w.speicher).c_str());
+      t += F("</small></p>");
+      if (arbeitet(w.status) && akkuPlatz[nr - 1] && akkuPlatz[nr - 1] != w.speicher) {
+        t += F("<p><b>Achtung: F&uuml;r diesen Akku ist ");
+        t += html(speicher.text(nr - 1, akkuPlatz[nr - 1]).c_str());
+        t += F(" hinterlegt.</b></p>");
+      }
+    }
     t += F("<p><b>");
     t += html(s.c_str());
     t += F("</b><br>");
@@ -585,7 +744,12 @@ void inhalt() {
     return t;
   };
   String s;
-  s.reserve(4800);
+  s.reserve(5200);
+  if (speicher.art != Speicher::NICHTS || speicher.info.length()) {
+    s += F("<p><b>");
+    s += html((speicher.art != Speicher::NICHTS ? speicher.fortschritt() : speicher.info).c_str());
+    s += F("</b></p>");
+  }
   const char *wartend = auflagen.wartet(millis() / 1000);
   bool laeuft = (arbeitet(werte1.status) && !strcmp(wartend, akkuUid[0])) ||
                 (arbeitet(werte2.status) && !strcmp(wartend, akkuUid[1]));   // liegt noch auf dem Leser
@@ -657,6 +821,7 @@ void inhalt() {
   if (nfcGenutzt()) s += F("<form action=/akkus><button>Akkus</button></form>");
   s += F("<form method=post action=/test>"
        "<button>Testnachricht senden</button></form>"
+       "<form action=/speicher><button>Speicherpl&auml;tze</button></form>"
        "<form action=/einstellungen><button>Einstellungen</button></form><!--ende-->");
   web.send(200, "text/html; charset=utf-8", s);
 }
@@ -785,7 +950,9 @@ void akkuSeite(const String &hinweis) {
       s += F("\"> <button name=t value=n>Umbenennen</button> <button name=t value=l "
              "onclick=\"return confirm('Akku wirklich l&ouml;schen?')\">L&ouml;schen</button><br><small>");
       s += z.substring(0, p);
-      s += F("</small></form>");
+      s += F(" &middot; <a href=/platz?u=");
+      s += z.substring(0, p);
+      s += F(">Speicherplatz</a></small></form>");
       if (s.length() > 1200) {
         web.sendContent(s);
         s = "";
@@ -826,6 +993,183 @@ void akkuAktion() {
   else akkuSeite(speichereAkku(u, name) ? "Gespeichert." : "Nicht gespeichert: höchstens 40 Akkus.");
 }
 
+void kopf(String &s, const __FlashStringHelper *titel, const String &hinweis) {
+  s += F("<!DOCTYPE html><html lang=de><meta charset=utf-8>"
+         "<meta name=viewport content=\"width=device-width\"><title>Polaron-Monitor: ");
+  s += titel;
+  s += F("</title><style>:root{color-scheme:light dark}body{font:17px sans-serif;max-width:32em;margin:2em auto;"
+         "padding:0 1em}select{font:inherit;padding:.4em;max-width:100%}button{font:inherit;padding:.5em 1em;"
+         "margin:.3em 0}form{margin:.8em 0}td,th{text-align:left;padding:.2em 1em .2em 0}</style><h1>");
+  s += titel;
+  s += F("</h1>");
+  if (hinweis.length()) {
+    s += F("<p><b>");
+    s += html(hinweis);
+    s += F("</b></p>");
+  }
+}
+
+// Auswahl der Plaetze eines Ausgangs. Platz 0 (Automatik) steht nicht zur Wahl.
+void platzwahl(String &s, int a, int gewaehlt, const __FlashStringHelper *leer) {
+  s += F("<select name=p");
+  s += String(a + 1);
+  s += F("><option value=0>");
+  s += leer;
+  s += F("</option>");
+  for (int p = 1; p < Speicher::PLAETZE; p++) {
+    if (!Speicher::sinnvoll(speicher.daten[a][p])) continue;
+    s += F("<option value=");
+    s += String(p);
+    if (p == gewaehlt) s += F(" selected");
+    s += ">" + html(speicher.text(a, p).c_str()) + "</option>";
+  }
+  s += F("</select>");
+}
+
+void speicherSeite(const String &hinweis) {
+  web.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  web.send(200, "text/html; charset=utf-8", "");
+  String s;
+  s.reserve(2200);
+  kopf(s, F("Speicherpl&auml;tze"), hinweis);
+  bool laeuft = speicher.art != Speicher::NICHTS;
+  s += F("<p id=i>");
+  s += html((laeuft ? speicher.fortschritt() : speicher.info).c_str());
+  s += F("</p>");
+  if (!laeuft) {
+    s += F("<form method=post action=/speicher><button name=t value=l>Alle auslesen</button><br><small>Dauert etwa "
+           "3 Minuten. Das Display des Laders ist dabei gesperrt, und es darf nichts laufen. Am Lader wird nichts "
+           "ver&auml;ndert.</small></form>");
+  }
+  web.sendContent(s);
+  s = "";
+  if (speicher.gelesen) {
+    if (!laeuft) {
+      s += F("<h2>Von Hand einstellen</h2>");
+      for (int a = 0; a < 2; a++) {
+        s += F("<form method=post action=/speicher><label>Ausgang ");
+        s += String(a + 1);
+        s += F(": ");
+        platzwahl(s, a, 0, F("bitte w&auml;hlen"));
+        s += F("</label> <button name=t value=e");
+        s += String(a + 1);
+        s += F(">Einstellen</button></form>");
+        web.sendContent(s);
+        s = "";
+      }
+      s += F("<h2>Beim Auflegen einstellen</h2><p>");
+      if (speicherOk) {
+        s += automatik ? F("Eingeschaltet. ") : F("Ausgeschaltet. ");
+        s += F("Liegt ein Akku auf dem Leser, wird sein Speicherplatz an einem freien Ausgang eingestellt. "
+               "Gestartet wird immer am Lader.</p><form method=post action=/speicher><button name=t value=a>");
+        s += automatik ? F("Ausschalten") : F("Einschalten");
+        s += F("</button></form>");
+      } else {
+        s += F("Geht erst, wenn das Einstellen von Hand einmal geklappt hat. Bitte ohne angeschlossenen Akku testen.</p>");
+      }
+    }
+    s += F("<h2>Ausgelesen</h2><p><a href=/speicher.txt download>Sicherung herunterladen</a></p>");
+    for (int a = 0; a < 2; a++) {
+      s += F("<h3>Ausgang ");
+      s += String(a + 1);
+      s += F("</h3><table>");
+      for (int p = 0; p < Speicher::PLAETZE; p++) {
+        s += F("<tr><td>");
+        s += String(p);
+        s += F("<td>");
+        s += html(Speicher::text(speicher.daten[a][p], p == 0).c_str());
+      }
+      s += F("</table>");
+      web.sendContent(s);
+      s = "";
+    }
+  }
+  s += F("<p><a href=/>Zur&uuml;ck zur Statusseite</a></p>");
+  if (laeuft) s += F("<script>setInterval(async()=>{try{const t=await(await fetch('/sp',{cache:'no-store'})).text();"
+                     "if(t)document.getElementById('i').textContent=t;else location='/speicher'}catch(e){}},2000)</script>");
+  s += F("</html>");
+  web.sendContent(s);
+  web.sendContent("");
+}
+
+void speicherAktion() {
+  String t = web.arg("t");
+  if (speicher.art != Speicher::NICHTS) return speicherSeite("Bitte warten, bis der laufende Vorgang fertig ist.");
+  if (t == "a") {
+    if (!speicherOk || !speicher.gelesen) return speicherSeite("Erst auslesen und das Einstellen von Hand testen.");
+    automatik = !automatik;
+    schreibe("/auto.txt", automatik ? "1" : "0");
+    return speicherSeite("");
+  }
+  if (!habeDaten || pausiert) return speicherSeite(pausiert ? "Bitte zuerst die Pause beenden." : "Der Lader antwortet nicht.");
+  if (t == "l") {
+    if (werte1.status || werte2.status) return speicherSeite("An beiden Ausgängen darf nichts laufen.");
+    speicher.leseAlle();
+  } else if (t == "e1" || t == "e2") {
+    int a = t == "e2";
+    if (!speicher.stelleEin(a, web.arg(a ? "p2" : "p1").toInt())) return speicherSeite("Bitte einen Speicherplatz wählen.");
+  }
+  speicherSeite("");
+}
+
+void speicherSicherung() {
+  String s;
+  s.reserve(2400);
+  s += F("Speicherplaetze des Polaron EX. Gesichert sind Akkutyp, Zellenzahl und Kapazitaet,\r\n"
+         "nicht aber Stroeme, Abschaltspannungen und Zyklen.\r\n\r\nAusgang;Platz;Inhalt;Rohdaten\r\n");
+  for (int a = 0; a < 2; a++)
+    for (int p = 0; p < Speicher::PLAETZE; p++) {
+      s += String(a + 1) + ";" + String(p) + ";" + Speicher::text(speicher.daten[a][p], p == 0).c_str() + ";";
+      char b[4];
+      for (uint8_t x : speicher.daten[a][p]) {
+        snprintf(b, sizeof b, "%02X", x);
+        s += b;
+      }
+      s += "\r\n";
+    }
+  web.send(speicher.gelesen ? 200 : 404, "text/plain; charset=utf-8", s);
+}
+
+// Speicherplaetze eines Akkus hinterlegen
+void platzSeite(const String &hinweis) {
+  String u = web.arg("u"), name = uidOk(u.c_str()) ? gespeicherterName(u.c_str()) : String();
+  if (!name.length()) return akkuSeite("Diesen Akku gibt es nicht.");
+  String s;
+  s.reserve(4200);
+  kopf(s, F("Speicherplatz"), hinweis);
+  s += F("<p>Akku: <b>");
+  s += html(name);
+  s += F("</b></p>");
+  if (speicher.gelesen) {
+    int p[2];
+    hinterlegtePlaetze(u.c_str(), p);
+    s += F("<form method=post action=/platz><input type=hidden name=u value=");
+    s += u;
+    s += F("><p><label>Ausgang 1: ");
+    platzwahl(s, 0, p[0], F("nicht benutzen"));
+    s += F("</label></p><p><label>Ausgang 2: ");
+    platzwahl(s, 1, p[1], F("nicht benutzen"));
+    s += F("</label></p><button>Speichern</button></form><p>Sind beide Ausg&auml;nge frei, wird Ausgang 1 eingestellt. "
+           "Akkutyp und Zellenzahl m&uuml;ssen zum Akku passen.</p>");
+  } else {
+    s += F("<p>Bitte zuerst die <a href=/speicher>Speicherpl&auml;tze auslesen</a>.</p>");
+  }
+  s += F("<p><a href=/akkus>Zur&uuml;ck zu den Akkus</a></p></html>");
+  web.send(200, "text/html; charset=utf-8", s);
+}
+
+void platzAktion() {
+  String u = web.arg("u");
+  int p[] = {(int)web.arg("p1").toInt(), (int)web.arg("p2").toInt()}, n;
+  for (int a = 0; a < 2; a++)
+    if (p[a] < 0 || p[a] >= Speicher::PLAETZE || (p[a] && !Speicher::sinnvoll(speicher.daten[a][p[a]])))
+      return platzSeite("Diesen Speicherplatz gibt es nicht.");
+  if (!speicher.gelesen || !uidOk(u.c_str()) || !gespeicherterName(u.c_str()).length()) return platzSeite("");
+  bool ok = inDatei(PLAETZE, u, p[0] || p[1] ? String(p[0]) + ";" + String(p[1]) : String(), n);
+  for (int i = 0; i < 2; i++) setzeAkku(i, String(akkuUid[i]).c_str());
+  platzSeite(ok ? "Gespeichert." : "Nicht gespeichert.");
+}
+
 void speichereEinstellungen() {
   String w = web.arg("w"), t = web.arg("t"), u = web.arg("u");
   w.trim();
@@ -854,6 +1198,7 @@ void speichereEinstellungen() {
 
 // Waehrend eines Vorgangs kein Update: Kurve und Meldung gingen beim Neustart verloren
 String updateSperre() {
+  if (speicher.art != Speicher::NICHTS) return "Die Speicherplätze werden gerade bearbeitet. Bitte kurz warten.";
   const Werte *w[] = {&werte1, &werte2};
   for (int i = 0; i < 2; i++) {
     int s = w[i]->status;
@@ -947,6 +1292,15 @@ void setup() {
     akkusDa = f.available() > 0;
     f.close();
   }
+  ladeProfile();
+  if (File f = LittleFS.open("/sp_ok.txt", "r")) {
+    speicherOk = f.readString() == "1";
+    f.close();
+  }
+  if (File f = LittleFS.open("/auto.txt", "r")) {
+    automatik = speicherOk && speicher.gelesen && f.readString() == "1";
+    f.close();
+  }
   if (File f = LittleFS.open("/webhook.txt", "r")) {
     webhook = f.readString();
     f.close();
@@ -1037,6 +1391,12 @@ void setup() {
   });
   web.on("/akkus", HTTP_GET, [] { akkuSeite(""); });
   web.on("/akku", HTTP_POST, akkuAktion);
+  web.on("/speicher", HTTP_GET, [] { speicherSeite(""); });
+  web.on("/speicher", HTTP_POST, speicherAktion);
+  web.on("/speicher.txt", HTTP_GET, speicherSicherung);
+  web.on("/sp", HTTP_GET, [] { web.send(200, "text/plain; charset=utf-8", speicher.fortschritt().c_str()); });
+  web.on("/platz", HTTP_GET, [] { platzSeite(""); });
+  web.on("/platz", HTTP_POST, platzAktion);
   web.on("/nfc", HTTP_GET, [] { web.send(200, "text/plain", auflagen.letzte()); });
   web.on("/version", HTTP_GET, version);
   web.on("/update", HTTP_GET, [] { web.send_P(200, "text/html; charset=utf-8", UPDATE_SEITE); });
@@ -1051,8 +1411,9 @@ void loop() {
   if (neustartUm && (int32_t)(millis() - neustartUm) >= 0) ESP.restart();
   taster();
   lader();
-  if (!antwortUm && !stoppUm && !neustartUm) nfc();
+  if (!antwortUm && !stoppUm && !spUm && !neustartUm) nfc();
+  speicherPflege();
   web.handleClient();
   MDNS.update();
-  if (!antwortUm && !abfrageUm && !wartet && !stoppUm && !stoppLaeuft) melden();
+  if (!antwortUm && !abfrageUm && !wartet && !stoppUm && !stoppLaeuft && !spUm && !spWartet) melden();
 }
