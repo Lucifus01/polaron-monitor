@@ -1,12 +1,13 @@
 // ============================================================================
-//  VERSION 12  (24.12.2026)
+//  VERSION 13  (24.12.2026)
 // ============================================================================
-#define VERSION "12"
+#define VERSION "13"
 #pragma message "Polaron D1 Mini, Firmware-Version " VERSION
 
 // Graupner Polaron EX -> Pushover und/oder n8n, mit einem D1 Mini (ESP8266) an der Modulbuchse
 //
 // Aenderungen:
+//  13  Stopp-Knopf ist gesperrt, solange der Stopp laeuft. Statusseite heisst Polaron-Monitor
 //  12  Ladeende wird nur noch einmal gemeldet, auch wenn der Lader danach noch balanciert
 //  11  Neue Firmware laesst sich per WLAN aufspielen (Einstellungen -> Firmware aktualisieren)
 //  10  Push-Nachrichten auch ohne n8n direkt an Pushover, eigene Seite "Einstellungen"
@@ -126,6 +127,7 @@ void pause() {
 }
 
 void wuenscheStopp(int nr) {
+  if (stoppWunsch[nr - 1]) return;             // laeuft schon, nicht von vorn anfangen
   stoppWunsch[nr - 1] = true;
   stoppVersuche[nr - 1] = 0;
   stoppInfo = "Stopp Ausgang " + String(nr) + " wird gesendet, das dauert einige Sekunden";
@@ -436,13 +438,20 @@ void inhalt() {
       t += html(zuletzt[nr - 1]);
       t += F("</small></p>");
     }
-    if (w.status != 0) {
-      t += F("<form method=post action=/stopp onsubmit=\"return confirm('Wirklich stoppen oder bestätigen?')\">"
-             "<button name=a value=");
+    bool ende = w.status == 5 || w.status == 6;
+    if (w.status != 0 && stoppWunsch[nr - 1]) {
+      t += F("<p><button disabled>Ausgang ");
+      t += String(nr);
+      t += ende ? F(" wird best&auml;tigt ...") : F(" wird gestoppt ...");
+      t += F("</button><br><small>Das dauert einige Sekunden.</small></p>");
+    } else if (w.status != 0) {
+      // Nach dem Bestaetigen sofort sperren, aber erst wenn der Browser den Wert gelesen hat
+      t += F("<form method=post action=/stopp onsubmit=\"if(!confirm('Wirklich stoppen oder bestätigen?'))return false;"
+             "setTimeout(()=>{this.a.disabled=true;this.a.textContent='Wird gesendet ...'})\"><button name=a value=");
       t += String(nr);
       t += F(">Ausgang ");
       t += String(nr);
-      t += w.status == 5 || w.status == 6 ? F(" best&auml;tigen</button></form>") : F(" stoppen</button></form>");
+      t += ende ? F(" best&auml;tigen</button></form>") : F(" stoppen</button></form>");
     }
     return t;
   };
@@ -520,7 +529,7 @@ void einstellungen(const String &hinweis) {
   String s;
   s.reserve(2800);
   s += F("<!DOCTYPE html><html lang=de><meta charset=utf-8>"
-         "<meta name=viewport content=\"width=device-width\"><title>Polaron: Einstellungen</title>"
+         "<meta name=viewport content=\"width=device-width\"><title>Polaron-Monitor: Einstellungen</title>"
          "<style>:root{color-scheme:light dark}body{font:17px sans-serif;max-width:32em;margin:2em auto;"
          "padding:0 1em}input:not([type=checkbox]){font:inherit;width:100%;box-sizing:border-box;padding:.4em}"
          "button{font:inherit;padding:.5em 1em;margin:.3em 0}label{display:block;margin:.8em 0}</style>"
@@ -653,7 +662,7 @@ void testmeldung(bool direkt) {
   Meldung m;
   m.direkt = direkt;
   m.art = "test";
-  m.titel = "Polaron: D1 Mini bereit (Version " VERSION ")";
+  m.titel = "Polaron-Monitor bereit (Version " VERSION ")";
   m.text = std::string("Statusseite: http://") + WiFi.localIP().toString().c_str();
   merke(m);
 }
@@ -732,7 +741,7 @@ void setup() {
   });
   web.on("/stopp", HTTP_POST, [] {
     int nr = web.arg("a").toInt();
-    if (nr == 1 || nr == 2) wuenscheStopp(nr);
+    if ((nr == 1 && werte1.status != 0) || (nr == 2 && werte2.status != 0)) wuenscheStopp(nr);
     zurueck();
   });
   web.on("/weiter", HTTP_POST, [] { weiter(); zurueck(); });
