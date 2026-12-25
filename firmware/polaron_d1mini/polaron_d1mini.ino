@@ -1,12 +1,13 @@
 // ============================================================================
-//  VERSION 17  (24.12.2026)
+//  VERSION 18  (25.12.2026)
 // ============================================================================
-#define VERSION "17"
+#define VERSION "18"
 #pragma message "Polaron D1 Mini, Firmware-Version " VERSION
 
 // Graupner Polaron EX -> Pushover und/oder n8n, mit einem D1 Mini (ESP8266) an der Modulbuchse
 //
 // Aenderungen:
+//  18  Speicherplaetze schneller lesen und einstellen: mehrere Leseschritte je Anfrage des Laders
 //  17  Akkuverwaltung (freiwillig): Akkus kommen vom Server, Vorgaenge gehen samt Kurve dorthin
 //  16  Speicherplaetze des Laders lesen, je Akku hinterlegen und beim Auflegen einstellen (abschaltbar)
 //  15  NFC-Leser PN532 (freiwillig) erkennt Akkus, der Name steht auf der Seite und in der Nachricht
@@ -92,6 +93,7 @@ Speicher speicher;                             // Speicherplaetze des Laders
 bool speicherOk = false, automatik = false;    // Umschalten hat schon geklappt; beim Auflegen einstellen
 bool spWartet = false, spStatus = false;       // Antwort auf eine Speicherabfrage oder den Status steht aus
 uint32_t spUm = 0, spSeit = 0, eingestelltUm = 0;
+int ketteFehler = 0;                           // unbeantwortete Leseschritte in Folge, siehe speicherKette()
 char eingestelltUid[UID_LAENGE] = "";
 int akkuPlatz[2] = {0, 0};                     // hinterlegter Speicherplatz des zugeordneten Akkus, 0 = keiner
 static const char PLAETZE[] = "/plaetze.txt";  // je Zeile: Nummer;Platz an Ausgang 1;Platz an Ausgang 2
@@ -498,7 +500,10 @@ void ladeProfile() {
 
 // Ergebnisse des Speicher-Ablaufs sichern
 void speicherPflege() {
-  if (speicher.art == Speicher::NICHTS) spWartet = false;    // abgebrochen: spaete Antwort verwerfen
+  if (speicher.art == Speicher::NICHTS) {      // abgebrochen: spaete Antwort verwerfen
+    spWartet = false;
+    ketteFehler = 0;
+  }
   if (speicher.neueDaten) {
     speicher.neueDaten = false;
     appPlaetze = true;
@@ -521,6 +526,21 @@ bool speicherSenden() {
   return !pausiert && !wartet && !spWartet && (b == Speicher::PROFIL || b == Speicher::BEFEHL);
 }
 
+// Den naechsten Leseschritt gleich anhaengen, statt auf die naechste Anfrage des Laders zu warten
+// (etwa 4 s). Der Umschaltbefehl und der Status danach warten weiterhin auf die Anfrage.
+// Antwortet der Lader zweimal nicht, geht es wie frueher mit einem Schritt je Anfrage weiter.
+void speicherKette(bool auchStatus) {
+  if (pausiert || antwortUm || stoppUm || stoppLaeuft || ketteFehler >= 2 || stoppFuer() || faellig()) return;
+  int b = speicher.bedarf();
+  if (b == Speicher::PROFIL) {
+    spUm = millis() + 330;
+  } else if (b == Speicher::STATUS && auchStatus) {
+    spStatus = true;
+    naechste = millis();
+    abfrageUm = millis() + 330;
+  }
+}
+
 void lader() {
   while (Serial.available()) {
     if (fuell == sizeof puffer) fuell = 0;
@@ -536,11 +556,14 @@ void lader() {
       if (const uint8_t *n = findeBlock(puffer, fuell)) {
         verarbeite(n);
         fuell = 0;
+        speicherKette(false);
       } else if (spWartet && speicher.bedarf() == Speicher::PROFIL) {
         if (const uint8_t *p = findeBlock(puffer, fuell, Speicher::LAENGE)) {
           spWartet = false;
+          ketteFehler = 0;
           speicher.profil(p);
           fuell = 0;
+          speicherKette(true);
         }
       }
     } else if (spWartet && speicher.bedarf() == Speicher::BEFEHL && puffer[fuell - 1] == 0x0D) {
@@ -586,7 +609,10 @@ void lader() {
   if (spWartet && millis() - spSeit > 2000) {
     spWartet = false;
     if (speicher.bedarf() == Speicher::BEFEHL) speicher.quittung(0);
-    else speicher.keineAntwort();
+    else {
+      ketteFehler++;
+      speicher.keineAntwort();
+    }
   }
   if (speicher.bedarf() == Speicher::STATUS && !spStatus) {   // frischen Status holen
     spStatus = true;
@@ -1317,8 +1343,8 @@ void speicherSeite(const String &hinweis) {
   s += html((laeuft ? speicher.fortschritt() : speicher.info).c_str());
   s += F("</p>");
   if (!laeuft) {
-    s += F("<form method=post action=/speicher><button name=t value=l>Alle auslesen</button><br><small>Dauert etwa "
-           "3 Minuten. Das Display des Laders ist dabei gesperrt, und es darf nichts laufen. Am Lader wird nichts "
+    s += F("<form method=post action=/speicher><button name=t value=l>Alle auslesen</button><br><small>Dauert "
+           "eine halbe bis 3 Minuten. Das Display des Laders ist dabei gesperrt, und es darf nichts laufen. Am Lader wird nichts "
            "ver&auml;ndert.</small></form>");
   }
   web.sendContent(s);

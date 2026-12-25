@@ -138,12 +138,12 @@ Nicht gemeldet werden Vorgänge mit 0 mAh und solche, nach denen vor der nächst
 
 Der Polaron EX hat 20 Speicherplätze je Ausgang. Auf der Statusseite unter **Speicherplätze**:
 
-1. **Auslesen:** „Alle auslesen“ drücken, dauert etwa 3 Minuten. An beiden Ausgängen darf nichts laufen. Danach die Sicherung herunterladen.
+1. **Auslesen:** „Alle auslesen“ drücken, dauert eine halbe bis 3 Minuten. An beiden Ausgängen darf nichts laufen. Danach die Sicherung herunterladen.
 2. **Testen, ohne angeschlossenen Akku:** unter „Von Hand einstellen“ einen Platz wählen und am Lader prüfen, ob er stimmt.
 3. **Hinterlegen:** unter **Akkus** bei jedem Akku auf „Speicherplatz“ gehen.
 4. **Einschalten:** „Beim Auflegen einstellen“ geht erst nach einem erfolgreichen Test.
 
-Das Einstellen dauert etwa 30 Sekunden. Währenddessen nichts am Lader starten. Es geschieht nur an einem Ausgang, an dem nichts läuft. Vorher und nachher werden die betroffenen Plätze gelesen und verglichen. Hat sich einer verändert, erscheint eine Warnung, und das automatische Einstellen wird abgeschaltet.
+Das Einstellen dauert ab Version 18 etwa 10 Sekunden, je nach Lader auch bis zu 30. Währenddessen nichts am Lader starten. Es geschieht nur an einem Ausgang, an dem nichts läuft. Vorher und nachher werden die betroffenen Plätze gelesen und verglichen. Hat sich einer verändert, erscheint eine Warnung, und das automatische Einstellen wird abgeschaltet.
 
 > **Vor jedem Start am Lader prüfen:** Akkutyp, Zellenzahl und Strom. Ein vertauschter Aufkleber oder ein falsch hinterlegter Platz kann einen Akku in Brand setzen.
 
