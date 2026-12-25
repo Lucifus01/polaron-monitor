@@ -55,7 +55,7 @@ Akkutyp: 0 NiCd, 1 NiMH, 2 LiIon, 3 LiPo, 4 LiHV, 5 LiFe, 6 Pb.
 
 Nach dem Befehl folgen Ausgang, **neuer** Speicherplatz und die 8 Bytes des **bisherigen** Speicherplatzes. Was der Lader mit falschen Daten macht, ist nicht bekannt. Die Firmware liest sie deshalb unmittelbar vorher und vergleicht nachher beide Plätze.
 
-Beide Befehle sind am Gerät noch nicht erprobt.
+Beide Befehle haben am Gerät funktioniert, das Umschalten bisher an Ausgang 1. Ab Firmware-Version 18 folgen mehrere Leseschritte direkt aufeinander, ohne die nächste Frage `AT+PASS?` abzuwarten. Das ist am Gerät noch nicht erprobt. Bleibt die Antwort zweimal aus, geht es mit einem Schritt je Frage weiter.
 
 Es gibt weitere Befehle zum Schreiben und Starten. Sie werden hier bewusst nicht verwendet.
 
