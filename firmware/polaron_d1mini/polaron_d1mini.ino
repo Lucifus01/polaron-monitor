@@ -1,12 +1,13 @@
 // ============================================================================
-//  VERSION 16  (24.12.2026)
+//  VERSION 17  (24.12.2026)
 // ============================================================================
-#define VERSION "16"
+#define VERSION "17"
 #pragma message "Polaron D1 Mini, Firmware-Version " VERSION
 
 // Graupner Polaron EX -> Pushover und/oder n8n, mit einem D1 Mini (ESP8266) an der Modulbuchse
 //
 // Aenderungen:
+//  17  Akkuverwaltung (freiwillig): Akkus kommen vom Server, Vorgaenge gehen samt Kurve dorthin
 //  16  Speicherplaetze des Laders lesen, je Akku hinterlegen und beim Auflegen einstellen (abschaltbar)
 //  15  NFC-Leser PN532 (freiwillig) erkennt Akkus, der Name steht auf der Seite und in der Nachricht
 //  14  Kurve laeuft beim Balancieren weiter und zeigt, wann die Push-Nachricht kam
@@ -56,6 +57,7 @@
 #include "polaron.h"
 #include "nfc.h"
 #include "speicher.h"
+#include "verwaltung.h"
 #include "seite.h"
 
 static const char WEBHOOK_VORGABE[] = "";      // Adresse kommt in die Einstellungen, nicht hierher
@@ -84,7 +86,7 @@ String akkuName[2], aufgelegtName;
 bool akkusDa = false;                          // mindestens ein Akku gespeichert
 uint32_t gelesenUm = 0;                        // fuer das kurze Zeichen der LED
 static const char AKKUS[] = "/akkus.txt";      // je Zeile: Nummer;Name
-static const int AKKUS_MAX = 40;
+static const int AKKUS_MAX = 60;
 
 Speicher speicher;                             // Speicherplaetze des Laders
 bool speicherOk = false, automatik = false;    // Umschalten hat schon geklappt; beim Auflegen einstellen
@@ -94,6 +96,22 @@ char eingestelltUid[UID_LAENGE] = "";
 int akkuPlatz[2] = {0, 0};                     // hinterlegter Speicherplatz des zugeordneten Akkus, 0 = keiner
 static const char PLAETZE[] = "/plaetze.txt";  // je Zeile: Nummer;Platz an Ausgang 1;Platz an Ausgang 2
 static const char PROFILE[] = "/profile.txt";  // je Zeile: Ausgang;Platz;Daten als Hex
+
+// Akkuverwaltung: Hauptkopie der Akkus auf einem Server, hier bleibt eine Kopie fuer Ausfaelle
+String appAdresse;                             // leer = ohne, dann wird alles hier gepflegt
+bool appDa = false, appUebernommen = false, appPlaetze = true;   // erreichbar; Akkus uebergeben; Plaetze zu senden
+uint32_t appListeUm = 0, appSperre = 0, appStand = 0;   // naechste Liste, Pause nach Fehler, letzte Liste
+char appAufgelegt[UID_LAENGE] = "";            // noch zu melden
+String appInfo = "noch keine Verbindung";
+int appWartend = 0;                            // Vorgaenge, die noch nicht beim Server sind
+Vorgang vorgang[2];                            // letzter beendeter Vorgang je Ausgang
+bool vorgangSichern[2] = {false, false}, vorgangOffen[2] = {false, false};
+uint32_t vorgangUm[2] = {0, 0};
+Werte betrieb[2];                              // letzte Werte, waehrend der Ausgang arbeitete
+static const uint32_t APP_ZEIT = 1500;         // so lange darf der Server brauchen (ms)
+static const int WARTEND_MAX = 60;
+static const char VORGAENGE[] = "/v";          // Ordner, je Vorgang eine Datei
+
 String webhook = WEBHOOK_VORGABE, letzteMeldung = "noch keine";
 String poToken, poUser, pushoverFehler;        // Pushover: API-Token, User Key, Ablehnung
 uint32_t n8nFehltSeit = 0;                     // 0 = n8n antwortet
@@ -222,7 +240,11 @@ void nfc() {
   if (auflagen.gesehen(uid, millis() / 1000)) {
     aufgelegtName = anzeigeName(uid);
     gelesenUm = max((uint32_t)millis(), (uint32_t)1);
-    stelleEinFuer(uid);
+    if (appAdresse.length()) {                 // erst den aktuellen Stand holen, siehe verwaltung()
+      strcpy(appAufgelegt, uid);
+    } else {
+      stelleEinFuer(uid);
+    }
   }
 }
 
@@ -247,12 +269,45 @@ void ordneZu(const uint32_t *vorher, bool erste) {
   }
 }
 
+// Beendeten Vorgang fuer die Akkuverwaltung festhalten
+void haltFest(const Meldung &m, bool mitAkku) {
+  bool ende = m.art == "fertig" || m.art == "beendet";
+  if (!appAdresse.length() || (!ende && !m.vorgang)) return;   // Fehler ohne Vorgang, z. B. "Kein Akku"
+  int i = m.ausgang - 1;
+  const Verlauf &v = i ? verlauf2 : verlauf1;
+  Vorgang &x = vorgang[i];
+  bool derselbe = x.schluessel.size() && x.kurve == v.nummer();   // z. B. nach einer Unterbrechung
+  time_t jetzt = time(nullptr);
+  x.w = ergaenzt(v.letzte, betrieb[i]);
+  x.art = m.vorgang;
+  if (!x.art && x.w.status == 5) {             // zwischen zwei Abfragen gelaufen
+    int c = x.w.code & 0xFF;
+    if (c <= 2 || c == 5) x.art = 1;           // so endet nur ein Ladevorgang
+  }
+  x.ergebnis = m.art == "verbindung" ? "verloren" : m.art;
+  x.programm = programmText(betrieb[i]);
+  x.grund = m.art == "fehler" ? fehlerText((i ? werte2 : werte1).code) : endeText(x.w);
+  x.uid = mitAkku ? akkuUid[i] : "";
+  if (!derselbe) {
+    char b[24];
+    snprintf(b, sizeof b, "%08lx%08lx%d", (unsigned long)jetzt, (unsigned long)ESP.random(), i + 1);
+    x.schluessel = b;
+    x.ausgang = i + 1;
+    x.kurve = v.nummer();
+    long her = v.anzahl() ? (long)(millis() / 1000) - v.beginn() : x.w.minuten * 60L + x.w.sekunden;
+    x.beginn = jetzt > 1700000000 ? (long)jetzt - her : 0;
+  }
+  vorgangSichern[i] = vorgangOffen[i] = true;
+  vorgangUm[i] = millis();
+}
+
 void merke(Meldung m, bool mitAkku = true) {
   if (mitAkku && (m.ausgang == 1 || m.ausgang == 2) && akkuName[m.ausgang - 1].length()) {
     m.akku = akkuName[m.ausgang - 1].c_str();
     m.titel += ", " + m.akku;
   }
   if (m.ausgang == 1 || m.ausgang == 2) m.kurve = (m.ausgang == 1 ? verlauf1 : verlauf2).nummer();
+  if (m.ausgang == 1 || m.ausgang == 2) haltFest(m, mitAkku);
   if (offen.size() < 10) offen.push_back(m);
   if (m.ausgang != 1 && m.ausgang != 2) return;
   String t = m.titel.c_str();
@@ -341,6 +396,10 @@ void verarbeite(const uint8_t *n) {
   verlauf1.nimm(werte1, millis() / 1000);
   verlauf2.nimm(werte2, millis() / 1000);
   ordneZu(kurven, neu);
+  if (verlauf1.nummer() != kurven[0]) betrieb[0] = Werte();
+  if (verlauf2.nummer() != kurven[1]) betrieb[1] = Werte();
+  if (arbeitet(werte1.status)) betrieb[0] = ergaenzt(werte1, betrieb[0]);
+  if (arbeitet(werte2.status)) betrieb[1] = ergaenzt(werte2, betrieb[1]);
   neu = neu || werte1.status != alt1 || werte2.status != alt2;
   naechste = millis() + (neu ? 0 : intervall * 1000UL);   // neuen Status gleich nochmal pruefen
   if (werte1.status != 5 && !stoppWunsch[0]) stoppVersuche[0] = 0;
@@ -364,6 +423,15 @@ void verarbeite(const uint8_t *n) {
   // Fehler gleich beim Start: Der Akku gehoert noch zum vorigen Vorgang, also weglassen
   if (ausgang1.pruefe(werte1, m)) merke(m, werte1.status != 6 || arbeitet(alt1));
   if (ausgang2.pruefe(werte2, m)) merke(m, werte2.status != 6 || arbeitet(alt2));
+  // Nach dem Balancieren stehen Kapazitaet, Kurve und Zeitpunkt der Nachricht endgueltig fest
+  for (int i = 0; i < 2; i++) {
+    if (!vorgangOffen[i] || vorgangSichern[i] || balanciert(*w[i]) || millis() - vorgangUm[i] < 30000) continue;
+    vorgangOffen[i] = false;
+    const Verlauf &v = i ? verlauf2 : verlauf1;
+    if (v.nummer() != vorgang[i].kurve) continue;
+    vorgang[i].w = ergaenzt(v.letzte, betrieb[i]);
+    vorgangSichern[i] = true;
+  }
 }
 
 // Ist die naechste Abfrage dran?
@@ -433,6 +501,7 @@ void speicherPflege() {
   if (speicher.art == Speicher::NICHTS) spWartet = false;    // abgebrochen: spaete Antwort verwerfen
   if (speicher.neueDaten) {
     speicher.neueDaten = false;
+    appPlaetze = true;
     speichereProfile();
   }
   if (speicher.geschafft) {
@@ -630,6 +699,181 @@ void melden() {
   if (m.direkt) offen.pop_front();             // Test nicht endlos wiederholen
 }
 
+// ---- Akkuverwaltung ----
+// Anfrage an den Server, daten leer = nur lesen. Antwort: HTTP-Code, unter 0 = nicht erreichbar
+int frageApp(const char *weg, const String &daten, String &antwort) {
+  WiFiClient client;
+  HTTPClient http;
+  http.setReuse(false);
+  http.setTimeout(APP_ZEIT);
+  if (!http.begin(client, appAdresse + weg)) return -1;
+  if (daten.length()) http.addHeader("Content-Type", "text/plain; charset=utf-8");
+  int code = daten.length() ? http.POST(daten) : http.GET();
+  if (code == 200 && http.getSize() < 8000) antwort = http.getString();
+  http.end();
+  appDa = code == 200;
+  if (appDa) appSperre = 0;
+  else {
+    appSperre = max((uint32_t)(millis() + 60000), (uint32_t)1);   // eine Minute in Ruhe lassen
+    appInfo = code < 0 ? String("nicht erreichbar") : "Fehler " + String(code);
+  }
+  return code;
+}
+
+// Akkus und Plaetze aus der Liste uebernehmen. Erst neue Dateien schreiben, dann tauschen.
+bool uebernimmListe(const String &t) {
+  if (!listeOk(t.c_str(), AKKUS_MAX)) return false;
+  File a = LittleFS.open("/akkus.neu", "w"), p = LittleFS.open("/plaetze.neu", "w");
+  if (!a || !p) return false;
+  const char *ab = t.c_str();
+  std::string z;
+  AkkuZeile x;
+  int n = 0;
+  while (naechsteZeile(ab, z)) {
+    if (!liesAkkuZeile(z, x)) continue;        // erste und letzte Zeile
+    a.print(String((x.uid + ";" + x.name + "\n").c_str()));
+    if (x.platz[0] || x.platz[1])
+      p.print(String((x.uid + ";" + std::to_string(x.platz[0]) + ";" + std::to_string(x.platz[1]) + "\n").c_str()));
+    n++;
+  }
+  a.close();
+  p.close();
+  if (!LittleFS.rename("/akkus.neu", AKKUS) || !LittleFS.rename("/plaetze.neu", PLAETZE)) return false;
+  akkusDa = n > 0;
+  for (int i = 0; i < 2; i++) setzeAkku(i, String(akkuUid[i]).c_str());
+  aufgelegtName = anzeigeName(auflagen.letzte());
+  return true;
+}
+
+// Aufgelegten Akku melden, aktuellen Stand holen, dann den Speicherplatz einstellen
+void meldeAufgelegt() {
+  String uid = appAufgelegt, t;
+  appAufgelegt[0] = 0;
+  if (frageApp("/api/d1/aufgelegt", uid, t) == 200) {
+    AkkuZeile x;
+    std::string z;
+    const char *ab = t.c_str();
+    naechsteZeile(ab, z);
+    int n;
+    if (liesAkkuZeile(z, x) && uid == x.uid.c_str()) {
+      // Nur schreiben, wenn sich etwas geaendert hat
+      if (gespeicherterName(uid.c_str()) != x.name.c_str()) speichereAkku(uid, x.name.c_str());
+      int p[2];
+      hinterlegtePlaetze(uid.c_str(), p);
+      if (p[0] != x.platz[0] || p[1] != x.platz[1])
+        inDatei(PLAETZE, uid, x.platz[0] || x.platz[1] ? String(x.platz[0]) + ";" + String(x.platz[1]) : String(), n);
+      for (int i = 0; i < 2; i++) setzeAkku(i, String(akkuUid[i]).c_str());
+    } else if (z == "NEU" && appUebernommen && gespeicherterName(uid.c_str()).length()) {
+      speichereAkku(uid, "");                  // auf dem Server geloescht
+    }
+  }
+  stelleEinFuer(uid.c_str());                  // ohne Server gilt die Kopie
+}
+
+// Vorgang als Datei ablegen, damit er einen Stromausfall uebersteht
+void sichereVorgang(int i) {
+  vorgangSichern[i] = false;
+  const Verlauf &v = i ? verlauf2 : verlauf1;
+  if (v.nummer() != vorgang[i].kurve) return;  // schon der naechste Vorgang
+  if (appWartend >= WARTEND_MAX) {             // aeltesten verwerfen, die Namen beginnen mit der Uhrzeit
+    String alt;
+    Dir d = LittleFS.openDir(VORGAENGE);
+    while (d.next()) if (!alt.length() || strcmp(d.fileName().c_str(), alt.c_str()) < 0) alt = d.fileName();
+    if (alt.length() && LittleFS.remove(String(VORGAENGE) + "/" + alt)) appWartend--;
+  }
+  String s;
+  s.reserve(600 + v.anzahl() * 20);
+  vorgangJson(s, vorgang[i], v);
+  String datei = String(VORGAENGE) + "/" + vorgang[i].schluessel.c_str();
+  bool neu = !LittleFS.exists(datei);
+  File f = LittleFS.open(datei.c_str(), "w");
+  if (!f) return;
+  bool ok = f.print(s) == s.length();
+  f.close();
+  if (!ok) LittleFS.remove(datei);
+  if (ok && neu) appWartend++;
+  else if (!ok && !neu) appWartend--;
+}
+
+void sendeVorgang() {
+  Dir d = LittleFS.openDir(VORGAENGE);
+  if (!d.next()) {
+    appWartend = 0;
+    return;
+  }
+  String datei = String(VORGAENGE) + "/" + d.fileName(), s, t;
+  if (File f = LittleFS.open(datei.c_str(), "r")) {
+    s = f.readString();
+    f.close();
+  }
+  int code = s.length() ? frageApp("/api/d1/vorgang", s, t) : 400;
+  if (code != 200 && code != 400) return;      // spaeter noch einmal
+  LittleFS.remove(datei);                      // 400 = unbrauchbar, wuerde nie angenommen
+  if (appWartend > 0) appWartend--;
+}
+
+void uebergibAkkus() {                         // bisherige Akkus dem Server geben, einmal je Adresse
+  String s, t;
+  s.reserve(2500);
+  if (File f = LittleFS.open(AKKUS, "r")) {
+    while (f.available()) {
+      String z = f.readStringUntil('\n');
+      int k = z.indexOf(';'), p[2];
+      if (k <= 0) continue;
+      hinterlegtePlaetze(z.substring(0, k).c_str(), p);
+      s += z.substring(0, k) + ";" + String(p[0]) + ";" + String(p[1]) + ";" + z.substring(k + 1) + "\n";
+    }
+    f.close();
+  }
+  if (s.length() && frageApp("/api/d1/uebernahme", s, t) != 200) return;
+  appUebernommen = true;
+  schreibe("/app_ok.txt", appAdresse);
+}
+
+void sendePlaetze() {
+  String s, t;
+  s.reserve(1000);
+  for (int a = 0; a < 2; a++)
+    for (int p = 0; p < Speicher::PLAETZE; p++) {
+      char z[32];
+      int n = snprintf(z, sizeof z, "%d;%d;", a, p);
+      for (uint8_t b : speicher.daten[a][p]) n += snprintf(z + n, sizeof z - n, "%02X", b);
+      s += z;
+      s += "\n";
+    }
+  int code = frageApp("/api/d1/plaetze", s, t);
+  if (code == 200 || code == 400) appPlaetze = false;
+}
+
+// Hoechstens eine Anfrage je Durchlauf, damit der Lader nie lange warten muss
+void verwaltung() {
+  if (!appAdresse.length()) return;
+  for (int i = 0; i < 2; i++) if (vorgangSichern[i]) return sichereVorgang(i);
+  bool wlan = WiFi.status() == WL_CONNECTED;
+  if (appAufgelegt[0]) {
+    if (wlan) return meldeAufgelegt();
+    String uid = appAufgelegt;
+    appAufgelegt[0] = 0;
+    return stelleEinFuer(uid.c_str());
+  }
+  if (!wlan || (appSperre && (int32_t)(millis() - appSperre) < 0)) return;
+  if (appPlaetze && speicher.gelesen) return sendePlaetze();   // zuerst: daraus ergibt sich der Akkutyp
+  if (!appUebernommen) return uebergibAkkus();
+  if ((int32_t)(millis() - appListeUm) >= 0) {
+    String t;
+    if (frageApp("/api/d1/liste", "", t) != 200) return;
+    appListeUm = millis() + 600000;
+    uint32_t stand = pruefzahl(t.c_str());
+    if (stand == appStand) appInfo = "verbunden";
+    else if (uebernimmListe(t)) {
+      appStand = stand;
+      appInfo = "verbunden";
+    } else appInfo = "Liste unbrauchbar";
+    return;
+  }
+  if (appWartend > 0) sendeVorgang();
+}
+
 String html(String s) {
   s.replace("&", "&amp;");
   s.replace("<", "&lt;");
@@ -685,7 +929,7 @@ void inhalt() {
     if (w.status && nfcGenutzt()) {
       t += F("<p>Akku: ");
       t += akkuName[nr - 1].length() ? "<b>" + html(akkuName[nr - 1]) + "</b>" : String("nicht zugeordnet");
-      t += F(" <a href=/akkus>&auml;ndern</a></p>");
+      t += F(" <a href=/akkus>zuordnen</a></p>");
     }
     if (speicher.gelesen && w.speicher < Speicher::PLAETZE) {
       t += F("<p><small>");
@@ -757,7 +1001,11 @@ void inhalt() {
     s += F("<p>Aufgelegt: <b>");
     s += html(aufgelegtName);
     s += F("</b>. Gilt f&uuml;r den Ausgang, der als N&auml;chstes startet.");
-    if (aufgelegtName.startsWith("Akku ohne Namen")) s += F(" <a href=/akkus>Namen vergeben</a>");
+    if (aufgelegtName.startsWith("Akku ohne Namen")) {
+      s += F(" <a href=\"");
+      s += appAdresse.length() && appDa ? html(appAdresse) + "/akku/uid/" + wartend : String("/akkus");
+      s += F("\">Namen vergeben</a>");
+    }
     s += F("</p>");
   }
   if (habeDaten) {
@@ -818,7 +1066,20 @@ void inhalt() {
     }
   }
   s += F("</p>");
-  if (nfcGenutzt()) s += F("<form action=/akkus><button>Akkus</button></form>");
+  if (appAdresse.length()) {
+    s += F("<p>Akkuverwaltung: ");
+    s += html(appInfo);
+    if (appWartend > 0) {
+      s += F(", noch zu &uuml;bertragen: ");
+      s += String(appWartend);
+    }
+    s += F("</p>");
+  }
+  if (nfcGenutzt() || appAdresse.length()) {
+    s += F("<form action=\"");
+    s += appAdresse.length() && appDa ? html(appAdresse) + "/aufgelegt" : String("/akkus");
+    s += F("\"><button>Akkus</button></form>");
+  }
   s += F("<form method=post action=/test>"
        "<button>Testnachricht senden</button></form>"
        "<form action=/speicher><button>Speicherpl&auml;tze</button></form>"
@@ -865,7 +1126,11 @@ void einstellungen(const String &hinweis) {
   s += html(webhook);
   s += F("\"></label><p>Sind n8n und Pushover eingetragen, geht alles &uuml;ber n8n. Antwortet n8n eine Minute "
          "lang nicht, schickt der D1 Mini die Nachricht selbst an Pushover.</p>"
-         "<button>Speichern</button></form>");
+         "<h2>Akkuverwaltung (optional)</h2><label>Adresse des Servers, leer = ohne"
+         "<input name=d maxlength=100 placeholder=\"http://...:8080\" value=\"");
+  s += html(appAdresse);
+  s += F("\"></label><p>Dann kommen die Akkus vom Server, und jeder beendete Vorgang wird samt Kurve dorthin "
+         "&uuml;bertragen.</p><button>Speichern</button></form>");
   if (po) s += F("<form method=post action=/testdirekt><button>Pushover direkt testen</button></form>");
   s += F("<h2>Firmware</h2><p>Installiert ist Version " VERSION ".</p><form action=/update>"
          "<button>Firmware aktualisieren</button></form>"
@@ -892,8 +1157,14 @@ void akkuSeite(const String &hinweis) {
     s += F("</b></p>");
   }
   const char *u = auflagen.letzte();
-  s += F("<h2>Zuletzt aufgelegt</h2>");
-  if (u[0]) {
+  bool app = appAdresse.length();              // Namen werden dann nur auf dem Server gepflegt
+  if (app) {
+    s += F("<p>Die Akkus werden in der <a href=\"");
+    s += html(appAdresse);
+    s += F("\">Akkuverwaltung</a> bearbeitet. Hier l&auml;sst sich nur die Zuordnung &auml;ndern.</p>");
+  } else s += F("<h2>Zuletzt aufgelegt</h2>");
+  if (app) {
+  } else if (u[0]) {
     s += F("<form method=post action=/akku><p>Nummer ");
     s += u;
     s += F("</p><input type=hidden name=u value=");
@@ -936,9 +1207,9 @@ void akkuSeite(const String &hinweis) {
     }
     s += F("</select></label> <button name=t value=z>&Uuml;bernehmen</button></form>");
   }
-  s += F("<h2>Gespeichert</h2>");
-  if (!akkusDa) s += F("<p>Noch keine Akkus.</p>");
-  if (File f = LittleFS.open(AKKUS, "r")) {
+  if (!app) s += F("<h2>Gespeichert</h2>");
+  if (!app && !akkusDa) s += F("<p>Noch keine Akkus.</p>");
+  if (File f = app ? File() : LittleFS.open(AKKUS, "r")) {
     while (f.available()) {
       String z = f.readStringUntil('\n');
       int p = z.indexOf(';');
@@ -975,7 +1246,16 @@ void akkuAktion() {
   if (t == "z" && (a == 1 || a == 2) && (!u.length() || uidOk(u.c_str()))) {
     setzeAkku(a - 1, u.c_str());
     if (u.length()) auflagen.vergeben(u.c_str());
+    Vorgang &x = vorgang[a - 1];               // schon beendeten Vorgang mit dem richtigen Akku nachmelden
+    if (x.schluessel.size() && x.kurve == (a == 2 ? verlauf2 : verlauf1).nummer()) {
+      x.uid = akkuUid[a - 1];
+      vorgangSichern[a - 1] = true;
+    }
     akkuSeite("Zuordnung für Ausgang " + String(a) + " gespeichert.");
+    return;
+  }
+  if (appAdresse.length()) {
+    akkuSeite("Bitte in der Akkuverwaltung ändern.");
     return;
   }
   if (!uidOk(u.c_str())) {
@@ -990,7 +1270,7 @@ void akkuAktion() {
   for (size_t i = 0; i < n.length() && i < 90; i++) if ((uint8_t)n[i] >= 32) name += n[i];
   name.trim();
   if (!name.length()) akkuSeite("Bitte einen Namen eingeben.");
-  else akkuSeite(speichereAkku(u, name) ? "Gespeichert." : "Nicht gespeichert: höchstens 40 Akkus.");
+  else akkuSeite(speichereAkku(u, name) ? "Gespeichert." : "Nicht gespeichert: höchstens 60 Akkus.");
 }
 
 void kopf(String &s, const __FlashStringHelper *titel, const String &hinweis) {
@@ -1159,6 +1439,7 @@ void platzSeite(const String &hinweis) {
 }
 
 void platzAktion() {
+  if (appAdresse.length()) return akkuSeite("Bitte in der Akkuverwaltung ändern.");
   String u = web.arg("u");
   int p[] = {(int)web.arg("p1").toInt(), (int)web.arg("p2").toInt()}, n;
   for (int a = 0; a < 2; a++)
@@ -1171,8 +1452,14 @@ void platzAktion() {
 }
 
 void speichereEinstellungen() {
-  String w = web.arg("w"), t = web.arg("t"), u = web.arg("u");
+  String w = web.arg("w"), t = web.arg("t"), u = web.arg("u"), d = web.arg("d");
   w.trim();
+  d.trim();
+  while (d.length() && d[d.length() - 1] == '/') d = d.substring(0, d.length() - 1);
+  if (d.length() && (!d.startsWith("http://") || d.indexOf(' ') >= 0)) {
+    einstellungen("Nicht gespeichert: Die Adresse der Akkuverwaltung muss mit http:// beginnen.");
+    return;
+  }
   t.trim();
   u.trim();
   if (w.length() && !w.startsWith("http://")) {
@@ -1187,6 +1474,15 @@ void speichereEinstellungen() {
   if (loeschen || t.length()) schreibe("/po_token.txt", poToken = loeschen ? String() : t);
   if (loeschen || u.length()) schreibe("/po_user.txt", poUser = loeschen ? String() : u);
   schreibe("/webhook.txt", webhook = w);
+  if (!(d == appAdresse)) {
+    schreibe("/app.txt", appAdresse = d);
+    schreibe("/app_ok.txt", "");
+    appDa = appUebernommen = false;
+    appPlaetze = true;
+    appStand = appSperre = 0;
+    appListeUm = millis();
+    appInfo = "noch keine Verbindung";
+  }
   pushoverFehler = "";
   n8nFehltSeit = 0;
   jetztDirekt = false;
@@ -1313,6 +1609,16 @@ void setup() {
     poUser = f.readString();
     f.close();
   }
+  if (File f = LittleFS.open("/app.txt", "r")) {
+    appAdresse = f.readString();
+    f.close();
+  }
+  if (File f = LittleFS.open("/app_ok.txt", "r")) {
+    appUebernommen = appAdresse.length() && f.readString() == appAdresse;
+    f.close();
+  }
+  LittleFS.mkdir(VORGAENGE);
+  for (Dir d = LittleFS.openDir(VORGAENGE); d.next();) appWartend++;
   if (File f = LittleFS.open("/takt.txt", "r")) {
     int t = f.readString().toInt();
     intervall = constrain(t, 30, 300);
@@ -1415,5 +1721,8 @@ void loop() {
   speicherPflege();
   web.handleClient();
   MDNS.update();
-  if (!antwortUm && !abfrageUm && !wartet && !stoppUm && !stoppLaeuft && !spUm && !spWartet) melden();
+  if (!antwortUm && !abfrageUm && !wartet && !stoppUm && !stoppLaeuft && !spUm && !spWartet) {
+    verwaltung();
+    melden();
+  }
 }

@@ -23,6 +23,7 @@ Der D1 Mini (ESP8266) steckt an der Buchse, die sonst das Graupner-WLAN-Modul S8
 - Kurven für Spannung und Strom des laufenden oder letzten Vorgangs, auch beim Balancieren nach dem Ladeende, mit Markierung der Push-Nachricht (gehen beim Ausschalten verloren)
 - Akkus an einem NFC-Aufkleber erkennen, mit Name auf der Statusseite und in der Nachricht ([optional](nfc/README.md))
 - Speicherplätze des Laders auslesen, sichern und je Akku beim Auflegen einstellen (abschaltbar)
+- Akkus und Ladeverläufe mit einem eigenen Server austauschen ([optional](#akkuverwaltung-ab-version-17))
 - neue Firmware per WLAN aufspielen
 - Stopp und Pause über Statusseite oder Taster
 - einstellbarer Abfragetakt: 30, 60, 120 oder 300 Sekunden
@@ -33,7 +34,7 @@ Zwei Befehle verändern etwas am Lader: Stoppen und das Wählen eines Speicherpl
 
 ## Stand
 
-Getestet mit einem Polaron EX, Firmware 2.100. Bis Firmware-Version 15 am Gerät erprobt: Statusseite, Kurven, Nachrichten über n8n, Stopp über die Statusseite, Update per WLAN und Akku-Erkennung. **Noch nicht erprobt** sind Pushover ohne n8n, der Taster und die Speicherplätze (Version 16).
+Getestet mit einem Polaron EX, Firmware 2.100. Bis Firmware-Version 15 am Gerät erprobt: Statusseite, Kurven, Nachrichten über n8n, Stopp über die Statusseite, Update per WLAN und Akku-Erkennung. **Noch nicht erprobt** sind Pushover ohne n8n, der Taster, die Speicherplätze (Version 16) und der Austausch mit einem Server (Version 17).
 
 ## Anschluss
 
@@ -148,6 +149,10 @@ Das Einstellen dauert etwa 30 Sekunden. Währenddessen nichts am Lader starten. 
 
 Die Sicherung enthält Akkutyp, Zellenzahl und Kapazität, nicht aber Ströme, Abschaltspannungen und Zyklen. Wird ein Platz am Lader geändert, muss neu ausgelesen werden.
 
+## Akkuverwaltung (ab Version 17)
+
+Freiwillig: Unter **Einstellungen** lässt sich die Adresse eines eigenen Servers eintragen. Dann kommen Namen und Speicherplätze der Akkus von dort, und jeder beendete Vorgang wird mit Kurve, Zellspannungen und Innenwiderständen dorthin übertragen. Fällt der Server aus, arbeitet der D1 Mini mit seiner Kopie weiter und reicht bis zu 60 Vorgänge nach. Ein fertiger Server gehört nicht zu diesem Projekt, die Schnittstelle steht oben in [`verwaltung.h`](firmware/polaron_d1mini/verwaltung.h).
+
 ## Fehlersuche
 
 | Anzeichen | Mögliche Ursache |
@@ -211,7 +216,7 @@ The firmware mostly reads from the charger. Two commands change something: stop,
 > - Measure before connecting: about 5 V between `+5V` and `GND`, at most 3.3 V on `TX/RX`. The series resistors are required.
 > - Build and use at your own risk, without any warranty. This is a private hobby project, not affiliated with Graupner.
 
-**Status:** tested on one Polaron EX with firmware 2.100. Tested on the device up to version 15: web page, charts, notifications via n8n, stop from the web page, update over Wi-Fi and battery detection via NFC. Direct Pushover, the push button and memory selection (version 16) have not been tested yet.
+**Status:** tested on one Polaron EX with firmware 2.100. Tested on the device up to version 15: web page, charts, notifications via n8n, stop from the web page, update over Wi-Fi and battery detection via NFC. Direct Pushover, the push button, memory selection (version 16) and the server connection (version 17) have not been tested yet.
 
 **Getting started:** see the [wiring diagram](docs/anschluss.svg), then download the firmware from [Releases](../../releases) or build it from `firmware/polaron_d1mini`. For the first setup, join the Wi-Fi network `Polaron-Setup` (password `polaron123`). The web page, notifications and detailed documentation are in German.
 
