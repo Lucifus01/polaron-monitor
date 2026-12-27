@@ -1,12 +1,13 @@
 // ============================================================================
-//  VERSION 19  (27.12.2026)
+//  VERSION 20  (27.12.2026)
 // ============================================================================
-#define VERSION "19"
+#define VERSION "20"
 #pragma message "Polaron D1 Mini, Firmware-Version " VERSION
 
 // Graupner Polaron EX -> Pushover und/oder n8n, mit einem D1 Mini (ESP8266) an der Modulbuchse
 //
 // Aenderungen:
+//  20  Zwei Akkus kurz nacheinander: jeder bekommt den richtigen Ausgang
 //  19  Piepser (freiwillig): kurzer Ton, wenn der Leser einen Akku erkannt hat
 //  18  Speicherplaetze schneller lesen und einstellen: mehrere Leseschritte je Anfrage des Laders
 //  17  Akkuverwaltung (freiwillig): Akkus kommen vom Server, Vorgaenge gehen samt Kurve dorthin
@@ -231,9 +232,22 @@ void piepserPflege() {
   if (piepserAn) tone(PIEPSER, 1200, 400);
 }
 
+bool erstStatus = false;                       // nach dem Auflegen kommt zuerst eine Abfrage
+char spaeterUid[UID_LAENGE] = "";              // danach den Speicherplatz einstellen
+bool vonHand[2] = {false, false};              // Akku auf der Seite zugeordnet, nicht mehr tauschen
+void stelleJetztEin(const char *uid);
+
 void stelleEinFuer(const char *uid) {
   // Erst jetzt steht fest, ob der Akku einen Namen hat (auch auf dem Server)
   if (!gespeicherterName(uid).length()) tiefUm = max((uint32_t)(millis() + 300), (uint32_t)1);
+  if (erstStatus) {                            // welcher Ausgang ist frei? Antwort abwarten
+    strcpy(spaeterUid, uid);
+    return;
+  }
+  stelleJetztEin(uid);
+}
+
+void stelleJetztEin(const char *uid) {
   int p[2];
   hinterlegtePlaetze(uid, p);
   if (!automatik || !speicher.gelesen || speicher.art != Speicher::NICHTS || (!p[0] && !p[1])) return;
@@ -262,6 +276,10 @@ void nfc() {
     gelesenUm = max((uint32_t)millis(), (uint32_t)1);
     tiefUm = 0;
     piepse();
+    spaeterUid[0] = 0;
+    // Laeuft der vorige Akku schon? Gleich nachsehen, sonst wird er mit diesem verwechselt
+    erstStatus = !pausiert && habeDaten && auflagen.andererWartet(uid, millis() / 1000);
+    if (erstStatus) naechste = millis();
     if (appAdresse.length()) {                 // erst den aktuellen Stand holen, siehe verwaltung()
       strcpy(appAufgelegt, uid);
     } else {
@@ -281,13 +299,30 @@ void ordneZu(const uint32_t *vorher, bool erste) {
     dauer[i] = w[i]->minuten * 60L + w[i]->sekunden;
     if (!neu[i]) continue;
     setzeAkku(i, "");
+    vonHand[i] = false;
     if (erste && !arbeitet(w[i]->status)) neu[i] = false;   // alter Vorgang von vor dem Einschalten
   }
   if ((neu[0] || neu[1]) && !speicher.warnung) speicher.info = "";
-  int zuerst = dauer[1] > dauer[0] ? 1 : 0;    // laenger laufend = zuerst gestartet
-  for (int k = 0; k < 2; k++) {
-    int i = k ? 1 - zuerst : zuerst, j = 1 - i;
-    if (neu[i]) setzeAkku(i, auflagen.nimm(millis() / 1000 - dauer[i], arbeitet(w[j]->status) ? akkuUid[j] : ""));
+  uint32_t jetzt = millis() / 1000;
+  uint32_t start[] = {(uint32_t)(jetzt - dauer[0]), (uint32_t)(jetzt - dauer[1])};
+  if (neu[0] && neu[1]) {
+    int a = dauer[1] > dauer[0] ? 1 : 0;       // laenger laufend = zuerst gestartet
+    const char *uid[2];
+    auflagen.nimmBeide(start[a], start[1 - a], uid[0], uid[1]);
+    setzeAkku(a, uid[0]);
+    setzeAkku(1 - a, uid[1]);
+    return;
+  }
+  for (int i = 0; i < 2; i++) {
+    if (!neu[i]) continue;
+    int j = 1 - i;
+    bool laeuft = arbeitet(w[j]->status);
+    setzeAkku(i, auflagen.nimm(start[i], laeuft ? akkuUid[j] : "", jetzt));
+    if (laeuft && !vonHand[j] && auflagen.vertauscht(akkuUid[j], start[j], akkuUid[i], start[i])) {
+      String a = akkuUid[i], b = akkuUid[j];
+      setzeAkku(i, b.c_str());
+      setzeAkku(j, a.c_str());
+    }
   }
 }
 
@@ -441,6 +476,11 @@ void verarbeite(const uint8_t *n) {
   }
   spStatus = false;
   speicher.status(werte1, werte2);
+  if (erstStatus) {
+    erstStatus = false;
+    if (spaeterUid[0] && millis() - gelesenUm < 30000) stelleJetztEin(String(spaeterUid).c_str());
+    spaeterUid[0] = 0;
+  }
   Meldung m;
   // Fehler gleich beim Start: Der Akku gehoert noch zum vorigen Vorgang, also weglassen
   if (ausgang1.pruefe(werte1, m)) merke(m, werte1.status != 6 || arbeitet(alt1));
@@ -1294,6 +1334,7 @@ void akkuAktion() {
   int a = web.arg("a").toInt();
   if (t == "z" && (a == 1 || a == 2) && (!u.length() || uidOk(u.c_str()))) {
     setzeAkku(a - 1, u.c_str());
+    vonHand[a - 1] = true;
     if (u.length()) auflagen.vergeben(u.c_str());
     Vorgang &x = vorgang[a - 1];               // schon beendeten Vorgang mit dem richtigen Akku nachmelden
     if (x.schluessel.size() && x.kurve == (a == 2 ? verlauf2 : verlauf1).nummer()) {
