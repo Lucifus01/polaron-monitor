@@ -27,8 +27,16 @@ Auf Wunsch stellt die Firmware ab Version 16 beim Auflegen den [Speicherplatz](.
 4. **Vergessen oder falsch zugeordnet:** auf der Seite **Akkus** von Hand ändern, am besten bevor der Vorgang endet.
 
 - Ist eine LED angeschlossen, gibt sie beim Erkennen ein kurzes Zeichen.
+- Mit [Piepser](#piepser) hört man es auch: ein kurzer hoher Ton = Akku gelesen, danach ein tiefer Ton = Akku hat noch keinen Namen.
 - Immer nur einen Akku in die Nähe des Lesers bringen, die Reichweite beträgt 2 bis 3 cm.
 - Nach einem Neustart des D1 Mini ist die Zuordnung eines laufenden Vorgangs weg, die Namen bleiben.
+
+## Piepser
+
+Freiwillig, ab Version 19: ein **passiver Piezo** zwischen `D8` und `G`, mit 220 Ω in Reihe. Die Polung ist egal. Unter **Einstellungen** lässt er sich testen und ausschalten.
+
+- Keinen magnetischen Summer (Spule, oft mit „16 Ω“ oder „42 Ω“ angegeben) direkt anschließen, er zieht zu viel Strom für den Pin.
+- Keine Module nehmen, die `D8` auf Plus ziehen. Dann startet der D1 Mini nicht.
 
 ## Testen
 

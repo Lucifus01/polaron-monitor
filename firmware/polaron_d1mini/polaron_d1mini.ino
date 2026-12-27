@@ -1,12 +1,13 @@
 // ============================================================================
-//  VERSION 18  (25.12.2026)
+//  VERSION 19  (27.12.2026)
 // ============================================================================
-#define VERSION "18"
+#define VERSION "19"
 #pragma message "Polaron D1 Mini, Firmware-Version " VERSION
 
 // Graupner Polaron EX -> Pushover und/oder n8n, mit einem D1 Mini (ESP8266) an der Modulbuchse
 //
 // Aenderungen:
+//  19  Piepser (freiwillig): kurzer Ton, wenn der Leser einen Akku erkannt hat
 //  18  Speicherplaetze schneller lesen und einstellen: mehrere Leseschritte je Anfrage des Laders
 //  17  Akkuverwaltung (freiwillig): Akkus kommen vom Server, Vorgaenge gehen samt Kurve dorthin
 //  16  Speicherplaetze des Laders lesen, je Akku hinterlegen und beim Auflegen einstellen (abschaltbar)
@@ -31,6 +32,7 @@
 //             Taster (optional) zwischen D5 und G
 //             LED (optional) von D6 ueber 470 Ohm nach G, leuchtet bei Pause
 //             NFC-Leser PN532 (optional): VCC -> 3V3, GND -> G, SDA -> D2, SCL -> D1
+//             Piepser (optional), passiver Piezo: D8 -> 220 Ohm -> Piezo -> G
 //
 // Taster:     kurz = Pause an/aus,  3 Sekunden halten = beide Ausgaenge stoppen
 // Zwei Befehle veraendern etwas am Lader: Der Stopp-Befehl beendet einen Vorgang oder bestaetigt
@@ -71,7 +73,7 @@ static const char PUSHOVER_HOST[] = "api.pushover.net";
 // Steht in der .bin-Datei, damit die Update-Seite Projekt und Version erkennt
 static const char FIRMWARE[] = "~POLARON-D1MINI~V" VERSION "~";
 
-static const uint8_t TASTER = D5, LED_PAUSE = D6;
+static const uint8_t TASTER = D5, LED_PAUSE = D6, PIEPSER = D8;
 
 ESP8266WebServer web(80);
 String zuletzt[2];                             // letzter Vorgang je Ausgang
@@ -215,7 +217,23 @@ bool nfcGenutzt() { return leser.jemals || akkusDa; }
 bool arbeitet(int status) { return status != 0 && status != 5 && status != 6; }
 
 // Akku aufgelegt: hinterlegten Speicherplatz an einem freien Ausgang einstellen
+// ---- Piepser ---- hoch und kurz = Akku gelesen, danach tief = Akku noch ohne Namen
+bool piepserAn = true;
+uint32_t tiefUm = 0;                           // wann der tiefe Ton kommt, 0 = keiner
+
+void piepse() {
+  if (piepserAn) tone(PIEPSER, 2700, 150);
+}
+
+void piepserPflege() {
+  if (!tiefUm || (int32_t)(millis() - tiefUm) < 0) return;
+  tiefUm = 0;
+  if (piepserAn) tone(PIEPSER, 1200, 400);
+}
+
 void stelleEinFuer(const char *uid) {
+  // Erst jetzt steht fest, ob der Akku einen Namen hat (auch auf dem Server)
+  if (!gespeicherterName(uid).length()) tiefUm = max((uint32_t)(millis() + 300), (uint32_t)1);
   int p[2];
   hinterlegtePlaetze(uid, p);
   if (!automatik || !speicher.gelesen || speicher.art != Speicher::NICHTS || (!p[0] && !p[1])) return;
@@ -242,6 +260,8 @@ void nfc() {
   if (auflagen.gesehen(uid, millis() / 1000)) {
     aufgelegtName = anzeigeName(uid);
     gelesenUm = max((uint32_t)millis(), (uint32_t)1);
+    tiefUm = 0;
+    piepse();
     if (appAdresse.length()) {                 // erst den aktuellen Stand holen, siehe verwaltung()
       strcpy(appAufgelegt, uid);
     } else {
@@ -1128,7 +1148,7 @@ void schreibe(const char *datei, const String &wert) {
 // Gespeicherte Schluessel werden nie angezeigt, nur ob welche da sind
 void einstellungen(const String &hinweis) {
   String s;
-  s.reserve(2800);
+  s.reserve(3200);
   s += F("<!DOCTYPE html><html lang=de><meta charset=utf-8>"
          "<meta name=viewport content=\"width=device-width\"><title>Polaron-Monitor: Einstellungen</title>"
          "<style>:root{color-scheme:light dark}body{font:17px sans-serif;max-width:32em;margin:2em auto;"
@@ -1156,7 +1176,10 @@ void einstellungen(const String &hinweis) {
          "<input name=d maxlength=100 placeholder=\"http://...:8080\" value=\"");
   s += html(appAdresse);
   s += F("\"></label><p>Dann kommen die Akkus vom Server, und jeder beendete Vorgang wird samt Kurve dorthin "
-         "&uuml;bertragen.</p><button>Speichern</button></form>");
+         "&uuml;bertragen.</p><h2>Piepser (optional)</h2><label><input type=checkbox name=p value=1");
+  if (piepserAn) s += F(" checked");
+  s += F("> Piepsen, wenn ein Akku gelesen wurde</label><button>Speichern</button></form>"
+         "<form method=post action=/ton><button>Piepser testen</button></form>");
   if (po) s += F("<form method=post action=/testdirekt><button>Pushover direkt testen</button></form>");
   s += F("<h2>Firmware</h2><p>Installiert ist Version " VERSION ".</p><form action=/update>"
          "<button>Firmware aktualisieren</button></form>"
@@ -1500,6 +1523,8 @@ void speichereEinstellungen() {
   if (loeschen || t.length()) schreibe("/po_token.txt", poToken = loeschen ? String() : t);
   if (loeschen || u.length()) schreibe("/po_user.txt", poUser = loeschen ? String() : u);
   schreibe("/webhook.txt", webhook = w);
+  piepserAn = web.arg("p") == "1";
+  schreibe("/piep.txt", piepserAn ? "1" : "0");
   if (!(d == appAdresse)) {
     schreibe("/app.txt", appAdresse = d);
     schreibe("/app_ok.txt", "");
@@ -1603,6 +1628,8 @@ void testmeldung(bool direkt) {
 void setup() {
   pinMode(TASTER, INPUT_PULLUP);
   pinMode(LED_PAUSE, OUTPUT);
+  pinMode(PIEPSER, OUTPUT);
+  digitalWrite(PIEPSER, LOW);
   Serial.setRxBufferSize(512);
   Serial.begin(19200);
   Serial.swap();                         // Empfang von RX auf D7 legen
@@ -1617,6 +1644,10 @@ void setup() {
   ladeProfile();
   if (File f = LittleFS.open("/sp_ok.txt", "r")) {
     speicherOk = f.readString() == "1";
+    f.close();
+  }
+  if (File f = LittleFS.open("/piep.txt", "r")) {
+    piepserAn = f.readString() != "0";
     f.close();
   }
   if (File f = LittleFS.open("/auto.txt", "r")) {
@@ -1690,6 +1721,10 @@ void setup() {
   web.on("/kurve", HTTP_GET, kurve);
   web.on("/test", HTTP_POST, [] { testmeldung(false); zurueck(); });
   web.on("/testdirekt", HTTP_POST, [] { testmeldung(true); zurueck(); });
+  web.on("/ton", HTTP_POST, [] {
+    tone(PIEPSER, 2700, 150);                  // auch bei ausgeschaltetem Piepser
+    einstellungen("Der Piepser sollte gerade einmal kurz zu hören gewesen sein.");
+  });
   web.on("/einstellungen", HTTP_GET, [] { einstellungen(""); });
   web.on("/einstellungen", HTTP_POST, speichereEinstellungen);
   web.on("/pause", HTTP_POST, [] {
@@ -1742,6 +1777,7 @@ void setup() {
 void loop() {
   if (neustartUm && (int32_t)(millis() - neustartUm) >= 0) ESP.restart();
   taster();
+  piepserPflege();
   lader();
   if (!antwortUm && !stoppUm && !spUm && !neustartUm) nfc();
   speicherPflege();
