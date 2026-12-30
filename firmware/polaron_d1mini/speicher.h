@@ -45,13 +45,16 @@ class Speicher {
     warnung = false;
   }
 
-  bool stelleEin(int a, int ziel) {
+  // kurz = die Nachkontrolle der Daten beider Plaetze entfaellt. Erst nutzen, wenn ein vollstaendig
+  // geprueftes Umschalten geklappt hat: Jeder Befehl weniger sperrt den Touchscreen kuerzer.
+  bool stelleEin(int a, int ziel, bool kurz = false) {
     if (art != NICHTS || !gelesen || ziel < 1 || ziel >= PLAETZE || !sinnvoll(daten[a][ziel])) return false;
     art = UMSCHALTEN;
     schritt_ = STATUS_VORHER;
     a_ = a;
     ziel_ = ziel;
     versuche_ = 0;
+    kurz_ = kurz;
     abgelehnt_ = schonDa_ = erfolg = false;
     info = "";
     warnung = false;
@@ -91,7 +94,8 @@ class Speicher {
     return n;
   }
 
-  void profil(const uint8_t *d) {
+  // statusAlter = wie lange der letzte Status her ist (ms)
+  void profil(const uint8_t *d, uint32_t statusAlter = 60000) {
     if (bedarf() != PROFIL) return;
     versuche_ = 0;
     if (art == AUSLESEN) {
@@ -116,7 +120,7 @@ class Speicher {
           return;
         }
         if (schonDa_) fertig();
-        else schritt_ = STATUS_KURZ;
+        else schritt_ = kurz_ && statusAlter < 6000 ? SENDEN : STATUS_KURZ;
         return;
       case PRUEF_ALT:
         if (memcmp(d, alt_, LAENGE)) return veraendert(altPlatz_, alt_, d);
@@ -149,7 +153,8 @@ class Speicher {
       else schritt_ = SENDEN;
     } else if (w.speicher == ziel_) {
       versuche_ = 0;
-      schritt_ = PRUEF_ALT;
+      if (kurz_) fertig();
+      else schritt_ = PRUEF_ALT;
     } else if (++versuche_ >= 2) {
       ende("Nicht umgestellt: Der Lader hat Platz " + std::to_string(ziel_) +
            (abgelehnt_ ? " abgelehnt." : " nicht übernommen."));
@@ -193,7 +198,7 @@ class Speicher {
  private:
   enum { STATUS_VORHER, LIES_ALT, LIES_ZIEL, STATUS_KURZ, SENDEN, STATUS_NACHHER, PRUEF_ALT, PRUEF_ZIEL };
   int schritt_ = 0, a_ = 0, platz_ = 0, ziel_ = 0, altPlatz_ = 0, versuche_ = 0;
-  bool abgelehnt_ = false, schonDa_ = false, gesendet_ = false;
+  bool abgelehnt_ = false, schonDa_ = false, gesendet_ = false, kurz_ = false;
   uint8_t alt_[LAENGE] = {}, neu_[2][PLAETZE][LAENGE] = {};
 
   int leseplatz() const {

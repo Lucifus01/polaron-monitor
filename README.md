@@ -118,7 +118,7 @@ Ist ein Akku zugeordnet, steht sein Name zusätzlich im Titel und im Feld `akku`
 
 ## Bedienung
 
-**Warum es einen Pausenknopf gibt:** Bei jeder Abfrage zeigt der Lader „WIFI Conn“ und sperrt für 3 bis 4 Sekunden den Touchscreen. Das lässt sich nicht abschalten.
+**Warum es einen Pausenknopf gibt:** Bei jeder Abfrage zeigt der Lader „WIFI Conn“ und sperrt für 3 bis 4 Sekunden den Touchscreen. Das lässt sich nicht abschalten. Jeder weitere Befehl verlängert die Sperre. Wie viele es in den letzten Minuten waren, steht unten auf der Statusseite (ab Version 21).
 
 - **Am Lader einstellen:** vorher „Pause“ auf der Statusseite oder kurz den Taster drücken. Nach 5 Minuten geht es von selbst weiter.
 - **Stoppen:** Knopf auf der Statusseite oder Taster 3 Sekunden halten (stoppt beide Ausgänge).
