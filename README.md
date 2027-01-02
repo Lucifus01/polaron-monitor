@@ -34,7 +34,7 @@ Zwei Befehle verändern etwas am Lader: Stoppen und das Wählen eines Speicherpl
 
 ## Stand
 
-Getestet mit einem Polaron EX, Firmware 2.100. Bis Firmware-Version 15 am Gerät erprobt: Statusseite, Kurven, Nachrichten über n8n, Stopp über die Statusseite, Update per WLAN und Akku-Erkennung. **Noch nicht erprobt** sind Pushover ohne n8n, der Taster, die Speicherplätze (Version 16), der Austausch mit einem Server (Version 17) und der Piepser (Version 19).
+Getestet mit einem Polaron EX, Firmware 2.100. Bis Firmware-Version 15 am Gerät erprobt: Statusseite, Kurven, Nachrichten über n8n, Stopp über die Statusseite, Update per WLAN und Akku-Erkennung. **Noch nicht erprobt** sind Pushover ohne n8n, der Taster, die Speicherplätze (Version 16), der Austausch mit einem Server (Version 17) und der Piepser (Version 22).
 
 ## Anschluss
 
@@ -51,7 +51,7 @@ Getestet mit einem Polaron EX, Firmware 2.100. Bis Firmware-Version 15 am Gerät
 |---|---|
 | Taster | zwischen `D5` und `G` |
 | LED | `D6` → 470 Ω → LED → `G` |
-| Piepser (passiver Piezo, ab Version 19) | `D8` → 220 Ω → Piezo → `G` |
+| Piepser (aktiver Summer, ab Version 22) | `+` → `5V`, `−` → Kollektor eines NPN-Transistors, Emitter → `G`, Basis → 1 kΩ → `D8` ([Einzelheiten](nfc/README.md#piepser)) |
 
 - Optional: [NFC-Leser PN532](nfc/README.md) an `D1` und `D2`, um Akkus zu erkennen (ab Version 15).
 - Pinfolge laut Aufdruck auf dem S8503: `TX/RX`, `+5V`, `GND`. **Vor dem Anschließen nachmessen:** etwa 5 V zwischen Plus und Masse, höchstens 3,3 V auf der Signalleitung.
@@ -118,7 +118,7 @@ Ist ein Akku zugeordnet, steht sein Name zusätzlich im Titel und im Feld `akku`
 
 ## Bedienung
 
-**Warum es einen Pausenknopf gibt:** Bei jeder Abfrage zeigt der Lader „WIFI Conn“ und sperrt für 3 bis 4 Sekunden den Touchscreen. Das lässt sich nicht abschalten.
+**Warum es einen Pausenknopf gibt:** Bei jeder Abfrage zeigt der Lader „WIFI Conn“ und sperrt für 3 bis 4 Sekunden den Touchscreen. Das lässt sich nicht abschalten. Jeder weitere Befehl verlängert die Sperre. Wie viele es in den letzten Minuten waren, steht unten auf der Statusseite (ab Version 21).
 
 - **Am Lader einstellen:** vorher „Pause“ auf der Statusseite oder kurz den Taster drücken. Nach 5 Minuten geht es von selbst weiter.
 - **Stoppen:** Knopf auf der Statusseite oder Taster 3 Sekunden halten (stoppt beide Ausgänge).

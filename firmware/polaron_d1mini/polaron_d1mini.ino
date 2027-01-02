@@ -1,12 +1,14 @@
 // ============================================================================
-//  VERSION 20  (27.12.2026)
+//  VERSION 22  (02.01.2027)
 // ============================================================================
-#define VERSION "20"
+#define VERSION "22"
 #pragma message "Polaron D1 Mini, Firmware-Version " VERSION
 
 // Graupner Polaron EX -> Pushover und/oder n8n, mit einem D1 Mini (ESP8266) an der Modulbuchse
 //
 // Aenderungen:
+//  22  Piepser fuer aktive Summer (mit Transistor) statt passiver Piezo: kurz = gelesen, kurz und lang = ohne Namen
+//  21  Weniger Befehle an den Lader, damit der Touchscreen kuerzer gesperrt ist. Zaehler in der Diagnose
 //  20  Zwei Akkus kurz nacheinander: jeder bekommt den richtigen Ausgang
 //  19  Piepser (freiwillig): kurzer Ton, wenn der Leser einen Akku erkannt hat
 //  18  Speicherplaetze schneller lesen und einstellen: mehrere Leseschritte je Anfrage des Laders
@@ -33,7 +35,8 @@
 //             Taster (optional) zwischen D5 und G
 //             LED (optional) von D6 ueber 470 Ohm nach G, leuchtet bei Pause
 //             NFC-Leser PN532 (optional): VCC -> 3V3, GND -> G, SDA -> D2, SCL -> D1
-//             Piepser (optional), passiver Piezo: D8 -> 220 Ohm -> Piezo -> G
+//             Piepser (optional), aktiver Summer: + an 5V, - an Kollektor eines NPN-Transistors (BC547),
+//               Emitter an G, Basis ueber 1 kOhm an D8
 //
 // Taster:     kurz = Pause an/aus,  3 Sekunden halten = beide Ausgaenge stoppen
 // Zwei Befehle veraendern etwas am Lader: Der Stopp-Befehl beendet einen Vorgang oder bestaetigt
@@ -55,6 +58,7 @@
 #include <LittleFS.h>
 #include <Updater.h>
 #include <WiFiManager.h>
+#include <Ticker.h>
 #include <deque>
 #include <memory>
 #include <time.h>
@@ -66,6 +70,7 @@
 
 static const char WEBHOOK_VORGABE[] = "";      // Adresse kommt in die Einstellungen, nicht hierher
 static const int FEHLVERSUCHE = 6;             // danach "Verbindung verloren"
+static const uint32_t UNGEFRAGT_MS = 20000;     // fragt der Lader so lange nicht, wird er angesprochen
 static const uint32_t PAUSE_MS = 5 * 60000UL;     // Dauer einer Pause in ms
 
 static const uint32_t RESERVE_MS = 60000UL;       // so lange darf n8n ausfallen
@@ -218,18 +223,25 @@ bool nfcGenutzt() { return leser.jemals || akkusDa; }
 bool arbeitet(int status) { return status != 0 && status != 5 && status != 6; }
 
 // Akku aufgelegt: hinterlegten Speicherplatz an einem freien Ausgang einstellen
-// ---- Piepser ---- hoch und kurz = Akku gelesen, danach tief = Akku noch ohne Namen
+// ---- Piepser ---- einmal kurz = Akku gelesen, danach lang = Akku noch ohne Namen
+// Ein Zeitgeber schaltet den Summer aus, auch waehrend das Programm auf den Server wartet.
+Ticker summerAus;
 bool piepserAn = true;
-uint32_t tiefUm = 0;                           // wann der tiefe Ton kommt, 0 = keiner
+uint32_t langUm = 0;                           // wann der lange Ton kommt, 0 = keiner
+
+void summe(uint32_t ms) {
+  digitalWrite(PIEPSER, HIGH);
+  summerAus.once_ms(ms, [] { digitalWrite(PIEPSER, LOW); });
+}
 
 void piepse() {
-  if (piepserAn) tone(PIEPSER, 2700, 150);
+  if (piepserAn) summe(120);
 }
 
 void piepserPflege() {
-  if (!tiefUm || (int32_t)(millis() - tiefUm) < 0) return;
-  tiefUm = 0;
-  if (piepserAn) tone(PIEPSER, 1200, 400);
+  if (!langUm || (int32_t)(millis() - langUm) < 0) return;
+  langUm = 0;
+  if (piepserAn) summe(600);
 }
 
 bool erstStatus = false;                       // nach dem Auflegen kommt zuerst eine Abfrage
@@ -239,7 +251,7 @@ void stelleJetztEin(const char *uid);
 
 void stelleEinFuer(const char *uid) {
   // Erst jetzt steht fest, ob der Akku einen Namen hat (auch auf dem Server)
-  if (!gespeicherterName(uid).length()) tiefUm = max((uint32_t)(millis() + 300), (uint32_t)1);
+  if (!gespeicherterName(uid).length()) langUm = max((uint32_t)(millis() + 400), (uint32_t)1);
   if (erstStatus) {                            // welcher Ausgang ist frei? Antwort abwarten
     strcpy(spaeterUid, uid);
     return;
@@ -260,7 +272,8 @@ void stelleJetztEin(const char *uid) {
   }
   const Werte *w[] = {&werte1, &werte2};
   for (int i = 0; i < 2; i++)
-    if (p[i] && habeDaten && w[i]->status == 0 && speicher.stelleEin(i, p[i])) {
+    if (p[i] && habeDaten && w[i]->status == 0 && speicher.stelleEin(i, p[i], speicherOk)) {
+      if (millis() - letzterBlock < 3000) speicher.status(werte1, werte2);   // Status ist noch frisch
       strcpy(eingestelltUid, uid);
       eingestelltUm = max((uint32_t)millis(), (uint32_t)1);
       return;
@@ -274,7 +287,7 @@ void nfc() {
   if (auflagen.gesehen(uid, millis() / 1000)) {
     aufgelegtName = anzeigeName(uid);
     gelesenUm = max((uint32_t)millis(), (uint32_t)1);
-    tiefUm = 0;
+    langUm = 0;
     piepse();
     spaeterUid[0] = 0;
     // Laeuft der vorige Akku schon? Gleich nachsehen, sonst wird er mit diesem verwechselt
@@ -384,7 +397,26 @@ void merke(Meldung m, bool mitAkku = true) {
 }
 
 // Empfang: Serial auf D7, Senden: Serial1 auf D4
+// Jeder Befehl verlaengert die Sperre des Touchscreens. Zaehler je Minute, [0] = laufende Minute
+uint8_t befehle[6] = {0}, fragen[6] = {0};
+uint32_t zaehlMinute = 0;
+int kettenAussetzer = 0;
+
+void zaehle(uint8_t *z) {
+  uint32_t m = millis() / 60000;
+  for (; zaehlMinute != m; zaehlMinute++) {
+    if (m - zaehlMinute > 6) zaehlMinute = m - 6;
+    for (int i = 5; i > 0; i--) {
+      befehle[i] = befehle[i - 1];
+      fragen[i] = fragen[i - 1];
+    }
+    befehle[0] = fragen[0] = 0;
+  }
+  if (z && z[0] < 255) z[0]++;
+}
+
 void sende(const uint8_t *d, size_t n) {
+  if (d != (const uint8_t *)ANTWORT) zaehle(befehle);
   fuell = 0;
   Serial1.write(d, n);
 }
@@ -458,7 +490,9 @@ void verarbeite(const uint8_t *n) {
   if (arbeitet(werte1.status)) betrieb[0] = ergaenzt(werte1, betrieb[0]);
   if (arbeitet(werte2.status)) betrieb[1] = ergaenzt(werte2, betrieb[1]);
   neu = neu || werte1.status != alt1 || werte2.status != alt2;
-  naechste = millis() + (neu ? 0 : intervall * 1000UL);   // neuen Status gleich nochmal pruefen
+  // Nur ein neues "Fertig" gleich nochmal pruefen, denn es wird danach bestaetigt
+  bool nochmal = neu && (werte1.status == 5 || werte2.status == 5);
+  naechste = millis() + (nochmal ? 0 : intervall * 1000UL);
   if (werte1.status != 5 && !stoppWunsch[0]) stoppVersuche[0] = 0;
   if (werte2.status != 5 && !stoppWunsch[1]) stoppVersuche[1] = 0;
   fertigBestaetigt = !neu;
@@ -608,6 +642,7 @@ void lader() {
     const size_t f = sizeof FRAGE - 1;
     if (fuell >= f && !memcmp(puffer + fuell - f, FRAGE, f)) {
       fuell = 0;
+      zaehle(fragen);
       antwortUm = millis() + 20;         // dem Lader Zeit zum Umschalten lassen
       if (stoppFuer()) stoppUm = millis() + 330;
       else if (faellig()) abfrageUm = millis() + 330;
@@ -621,7 +656,7 @@ void lader() {
         if (const uint8_t *p = findeBlock(puffer, fuell, Speicher::LAENGE)) {
           spWartet = false;
           ketteFehler = 0;
-          speicher.profil(p);
+          speicher.profil(p, millis() - letzterBlock);
           fuell = 0;
           speicherKette(true);
         }
@@ -671,6 +706,7 @@ void lader() {
     if (speicher.bedarf() == Speicher::BEFEHL) speicher.quittung(0);
     else {
       ketteFehler++;
+      kettenAussetzer++;
       speicher.keineAntwort();
     }
   }
@@ -679,7 +715,7 @@ void lader() {
     naechste = millis();
   }
   if (!antwortUm && !stoppUm && !stoppLaeuft && !spUm && !spWartet && ((abfrageUm && (int32_t)(jetzt - abfrageUm) >= 0) ||
-                     (faellig() && (int32_t)(jetzt - naechste) > 8000 && jetzt - letzteAbfrage > 8000))) {
+                     (faellig() && (int32_t)(jetzt - naechste) > UNGEFRAGT_MS && jetzt - letzteAbfrage > UNGEFRAGT_MS))) {
     abfrageUm = 0;
     letzteAbfrage = jetzt;
     wartet = true;
@@ -1144,6 +1180,15 @@ void inhalt() {
   s += F(", frei: ");
   s += String(ESP.getFreeHeap());
   s += F(" Byte");
+  zaehle(nullptr);
+  s += F("<br>Befehle an den Lader je Minute, neueste zuerst: ");
+  for (int i = 0; i < 6; i++) s += (i ? ", " : "") + String(befehle[i]);
+  s += F(". Fragen des Laders: ");
+  for (int i = 0; i < 6; i++) s += (i ? ", " : "") + String(fragen[i]);
+  if (kettenAussetzer) {
+    s += F(". Ohne Antwort: ");
+    s += String(kettenAussetzer);
+  }
   if (nfcGenutzt()) {
     s += leser.bereit ? F("<br>NFC-Leser: bereit") : F("<br>NFC-Leser: antwortet nicht");
     if (leser.neustarts) {
@@ -1763,7 +1808,7 @@ void setup() {
   web.on("/test", HTTP_POST, [] { testmeldung(false); zurueck(); });
   web.on("/testdirekt", HTTP_POST, [] { testmeldung(true); zurueck(); });
   web.on("/ton", HTTP_POST, [] {
-    tone(PIEPSER, 2700, 150);                  // auch bei ausgeschaltetem Piepser
+    summe(120);                                // auch bei ausgeschaltetem Piepser
     einstellungen("Der Piepser sollte gerade einmal kurz zu hören gewesen sein.");
   });
   web.on("/einstellungen", HTTP_GET, [] { einstellungen(""); });
