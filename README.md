@@ -34,7 +34,7 @@ Zwei Befehle verändern etwas am Lader: Stoppen und das Wählen eines Speicherpl
 
 ## Stand
 
-Getestet mit einem Polaron EX, Firmware 2.100. Bis Firmware-Version 15 am Gerät erprobt: Statusseite, Kurven, Nachrichten über n8n, Stopp über die Statusseite, Update per WLAN und Akku-Erkennung. **Noch nicht erprobt** sind Pushover ohne n8n, der Taster, die Speicherplätze (Version 16), der Austausch mit einem Server (Version 17) und der Piepser (Version 19).
+Getestet mit einem Polaron EX, Firmware 2.100. Bis Firmware-Version 15 am Gerät erprobt: Statusseite, Kurven, Nachrichten über n8n, Stopp über die Statusseite, Update per WLAN und Akku-Erkennung. **Noch nicht erprobt** sind Pushover ohne n8n, der Taster, die Speicherplätze (Version 16), der Austausch mit einem Server (Version 17) und der Piepser (Version 22).
 
 ## Anschluss
 
@@ -51,7 +51,7 @@ Getestet mit einem Polaron EX, Firmware 2.100. Bis Firmware-Version 15 am Gerät
 |---|---|
 | Taster | zwischen `D5` und `G` |
 | LED | `D6` → 470 Ω → LED → `G` |
-| Piepser (passiver Piezo, ab Version 19) | `D8` → 220 Ω → Piezo → `G` |
+| Piepser (aktiver Summer, ab Version 22) | `+` → `5V`, `−` → Kollektor eines NPN-Transistors, Emitter → `G`, Basis → 1 kΩ → `D8` ([Einzelheiten](nfc/README.md#piepser)) |
 
 - Optional: [NFC-Leser PN532](nfc/README.md) an `D1` und `D2`, um Akkus zu erkennen (ab Version 15).
 - Pinfolge laut Aufdruck auf dem S8503: `TX/RX`, `+5V`, `GND`. **Vor dem Anschließen nachmessen:** etwa 5 V zwischen Plus und Masse, höchstens 3,3 V auf der Signalleitung.

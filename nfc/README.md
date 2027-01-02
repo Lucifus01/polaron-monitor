@@ -27,17 +27,26 @@ Auf Wunsch stellt die Firmware ab Version 16 beim Auflegen den [Speicherplatz](.
 4. **Vergessen oder falsch zugeordnet:** auf der Seite **Akkus** von Hand ändern, am besten bevor der Vorgang endet.
 
 - Ist eine LED angeschlossen, gibt sie beim Erkennen ein kurzes Zeichen.
-- Mit [Piepser](#piepser) hört man es auch: ein kurzer hoher Ton = Akku gelesen, danach ein tiefer Ton = Akku hat noch keinen Namen.
+- Mit [Piepser](#piepser) hört man es auch: einmal kurz = Akku gelesen, kurz und danach lang = Akku hat noch keinen Namen.
 - Wartet beim Auflegen noch ein anderer Akku auf seinen Ausgang, fragt der D1 Mini den Lader gleich ab. Der Touchscreen ist dann 3 bis 4 Sekunden gesperrt.
 - Immer nur einen Akku in die Nähe des Lesers bringen, die Reichweite beträgt 2 bis 3 cm.
 - Nach einem Neustart des D1 Mini ist die Zuordnung eines laufenden Vorgangs weg, die Namen bleiben.
 
 ## Piepser
 
-Freiwillig, ab Version 19: ein **passiver Piezo** zwischen `D8` und `G`, mit 220 Ω in Reihe. Die Polung ist egal. Unter **Einstellungen** lässt er sich testen und ausschalten.
+Freiwillig, ab Version 22: ein **aktiver Summer** für 3 bis 24 V, zum Beispiel mit 23 mm Durchmesser und Kabel. Er zieht zu viel Strom für den Pin, deshalb schaltet ihn ein NPN-Transistor (BC547, BC337 oder 2N2222).
 
-- Keinen magnetischen Summer (Spule, oft mit „16 Ω“ oder „42 Ω“ angegeben) direkt anschließen, er zieht zu viel Strom für den Pin.
-- Keine Module nehmen, die `D8` auf Plus ziehen. Dann startet der D1 Mini nicht.
+| Von | Nach |
+|---|---|
+| Summer `+` (rot) | `5V` |
+| Summer `−` (schwarz) | Kollektor |
+| Emitter | `G` |
+| Basis | 1 kΩ → `D8` |
+
+- Die Reihenfolge der Beinchen ist je nach Transistor verschieden, bitte im Datenblatt nachsehen.
+- Den Summer nie ohne Transistor an `D8` anschließen.
+- Unter **Einstellungen** lässt er sich testen und ausschalten.
+- Ein passiver Piezo (Versionen 19 bis 21) funktioniert nicht mehr.
 
 ## Testen
 

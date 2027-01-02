@@ -1,12 +1,13 @@
 // ============================================================================
-//  VERSION 21  (30.12.2026)
+//  VERSION 22  (02.01.2027)
 // ============================================================================
-#define VERSION "21"
+#define VERSION "22"
 #pragma message "Polaron D1 Mini, Firmware-Version " VERSION
 
 // Graupner Polaron EX -> Pushover und/oder n8n, mit einem D1 Mini (ESP8266) an der Modulbuchse
 //
 // Aenderungen:
+//  22  Piepser fuer aktive Summer (mit Transistor) statt passiver Piezo: kurz = gelesen, kurz und lang = ohne Namen
 //  21  Weniger Befehle an den Lader, damit der Touchscreen kuerzer gesperrt ist. Zaehler in der Diagnose
 //  20  Zwei Akkus kurz nacheinander: jeder bekommt den richtigen Ausgang
 //  19  Piepser (freiwillig): kurzer Ton, wenn der Leser einen Akku erkannt hat
@@ -34,7 +35,8 @@
 //             Taster (optional) zwischen D5 und G
 //             LED (optional) von D6 ueber 470 Ohm nach G, leuchtet bei Pause
 //             NFC-Leser PN532 (optional): VCC -> 3V3, GND -> G, SDA -> D2, SCL -> D1
-//             Piepser (optional), passiver Piezo: D8 -> 220 Ohm -> Piezo -> G
+//             Piepser (optional), aktiver Summer: + an 5V, - an Kollektor eines NPN-Transistors (BC547),
+//               Emitter an G, Basis ueber 1 kOhm an D8
 //
 // Taster:     kurz = Pause an/aus,  3 Sekunden halten = beide Ausgaenge stoppen
 // Zwei Befehle veraendern etwas am Lader: Der Stopp-Befehl beendet einen Vorgang oder bestaetigt
@@ -56,6 +58,7 @@
 #include <LittleFS.h>
 #include <Updater.h>
 #include <WiFiManager.h>
+#include <Ticker.h>
 #include <deque>
 #include <memory>
 #include <time.h>
@@ -220,18 +223,25 @@ bool nfcGenutzt() { return leser.jemals || akkusDa; }
 bool arbeitet(int status) { return status != 0 && status != 5 && status != 6; }
 
 // Akku aufgelegt: hinterlegten Speicherplatz an einem freien Ausgang einstellen
-// ---- Piepser ---- hoch und kurz = Akku gelesen, danach tief = Akku noch ohne Namen
+// ---- Piepser ---- einmal kurz = Akku gelesen, danach lang = Akku noch ohne Namen
+// Ein Zeitgeber schaltet den Summer aus, auch waehrend das Programm auf den Server wartet.
+Ticker summerAus;
 bool piepserAn = true;
-uint32_t tiefUm = 0;                           // wann der tiefe Ton kommt, 0 = keiner
+uint32_t langUm = 0;                           // wann der lange Ton kommt, 0 = keiner
+
+void summe(uint32_t ms) {
+  digitalWrite(PIEPSER, HIGH);
+  summerAus.once_ms(ms, [] { digitalWrite(PIEPSER, LOW); });
+}
 
 void piepse() {
-  if (piepserAn) tone(PIEPSER, 2700, 150);
+  if (piepserAn) summe(120);
 }
 
 void piepserPflege() {
-  if (!tiefUm || (int32_t)(millis() - tiefUm) < 0) return;
-  tiefUm = 0;
-  if (piepserAn) tone(PIEPSER, 1200, 400);
+  if (!langUm || (int32_t)(millis() - langUm) < 0) return;
+  langUm = 0;
+  if (piepserAn) summe(600);
 }
 
 bool erstStatus = false;                       // nach dem Auflegen kommt zuerst eine Abfrage
@@ -241,7 +251,7 @@ void stelleJetztEin(const char *uid);
 
 void stelleEinFuer(const char *uid) {
   // Erst jetzt steht fest, ob der Akku einen Namen hat (auch auf dem Server)
-  if (!gespeicherterName(uid).length()) tiefUm = max((uint32_t)(millis() + 300), (uint32_t)1);
+  if (!gespeicherterName(uid).length()) langUm = max((uint32_t)(millis() + 400), (uint32_t)1);
   if (erstStatus) {                            // welcher Ausgang ist frei? Antwort abwarten
     strcpy(spaeterUid, uid);
     return;
@@ -277,7 +287,7 @@ void nfc() {
   if (auflagen.gesehen(uid, millis() / 1000)) {
     aufgelegtName = anzeigeName(uid);
     gelesenUm = max((uint32_t)millis(), (uint32_t)1);
-    tiefUm = 0;
+    langUm = 0;
     piepse();
     spaeterUid[0] = 0;
     // Laeuft der vorige Akku schon? Gleich nachsehen, sonst wird er mit diesem verwechselt
@@ -1798,7 +1808,7 @@ void setup() {
   web.on("/test", HTTP_POST, [] { testmeldung(false); zurueck(); });
   web.on("/testdirekt", HTTP_POST, [] { testmeldung(true); zurueck(); });
   web.on("/ton", HTTP_POST, [] {
-    tone(PIEPSER, 2700, 150);                  // auch bei ausgeschaltetem Piepser
+    summe(120);                                // auch bei ausgeschaltetem Piepser
     einstellungen("Der Piepser sollte gerade einmal kurz zu hören gewesen sein.");
   });
   web.on("/einstellungen", HTTP_GET, [] { einstellungen(""); });
