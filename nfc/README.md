@@ -34,7 +34,7 @@ Auf Wunsch stellt die Firmware ab Version 16 beim Auflegen den [Speicherplatz](.
 
 ## Piepser
 
-Freiwillig, ab Version 22: ein **aktiver Summer** für 3 bis 24 V, zum Beispiel mit 23 mm Durchmesser und Kabel. Er zieht zu viel Strom für den Pin, deshalb schaltet ihn ein NPN-Transistor (BC547, BC337 oder 2N2222).
+Freiwillig, ab Version 22: ein **aktiver Summer**, der mit 5 V läuft. Ins [Gehäuse](../gehaeuse) passt einer mit 12 mm Durchmesser. Er zieht zu viel Strom für den Pin, deshalb schaltet ihn ein NPN-Transistor (BC547, BC337 oder 2N2222).
 
 | Von | Nach |
 |---|---|
@@ -45,6 +45,7 @@ Freiwillig, ab Version 22: ein **aktiver Summer** für 3 bis 24 V, zum Beispiel 
 
 - Die Reihenfolge der Beinchen ist je nach Transistor verschieden, bitte im Datenblatt nachsehen.
 - Den Summer nie ohne Transistor an `D8` anschließen.
+- Magnetische Summer (die meisten mit 12 mm) brauchen eine Diode, zum Beispiel 1N4148, direkt am Summer: Strich (Kathode) an `+`, andere Seite an `−`. Sie schützt den Transistor und schadet auch bei einem Piezo nicht.
 - Unter **Einstellungen** lässt er sich testen und ausschalten.
 - Ein passiver Piezo (Versionen 19 bis 21) funktioniert nicht mehr.
 
